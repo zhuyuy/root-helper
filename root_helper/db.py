@@ -42,6 +42,30 @@ CREATE TABLE IF NOT EXISTS jobs (
     manifest  TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS capability_sources (
+    key TEXT NOT NULL,
+    source TEXT NOT NULL,
+    description TEXT NOT NULL,
+    definition TEXT NOT NULL,
+    preferred INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (key, source)
+);
+CREATE TABLE IF NOT EXISTS capability_groups (name TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS capability_members (
+    project_key TEXT PRIMARY KEY REFERENCES projects(key) ON DELETE CASCADE ON UPDATE CASCADE,
+    group_name TEXT NOT NULL REFERENCES capability_groups(name) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS capability_rules (
+    scope TEXT NOT NULL,
+    key TEXT NOT NULL,
+    mode TEXT NOT NULL CHECK (mode IN ('always', 'demand', 'off')),
+    PRIMARY KEY (scope, key)
+);
+CREATE TABLE IF NOT EXISTS capability_files (
+    target TEXT PRIMARY KEY,
+    manifest TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS tasks (
     id             TEXT PRIMARY KEY,
     uid            TEXT NOT NULL UNIQUE,

@@ -11,6 +11,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
 
+from .capabilities import CapabilityRegistry
 from .config import HubPaths
 from .db import init_db, now_iso, now_local, open_connection, write_tx
 from .errors import HubError
@@ -181,6 +182,7 @@ class HubService:
         self.paths = paths
         self._initialized = False
         self.jobs = JobRegistry(paths.local_dir, self._conn)
+        self.capabilities = CapabilityRegistry(self)
 
     @contextlib.contextmanager
     def _conn(self) -> Iterator[sqlite3.Connection]:
@@ -378,6 +380,7 @@ class HubService:
                     "SELECT COUNT(*) AS c FROM tasks WHERE project_key = ?", (k,)
                 ).fetchone()["c"]
                 if hard and task_cnt == 0:
+                    conn.execute("DELETE FROM capability_rules WHERE scope=?", (f"project:{k}",))
                     conn.execute("DELETE FROM projects WHERE key = ?", (k,))
                     return {"removed": k, "mode": "deleted"}
                 conn.execute(
@@ -1108,7 +1111,10 @@ class HubService:
                         payload={"fields": changed_fields},
                         created_at=ts,
                     )
-            return self.get_task(tid)
+            detail = self.get_task(tid)
+            if "project_key" in changed_fields:
+                self.capabilities.attach(detail)
+            return detail
 
     # ------------------------------------------------------------------
     # Lifecycle Operations (Atomic SQLite Transactions)
@@ -1299,6 +1305,7 @@ class HubService:
                     )
 
         detail = self.get_task(claimed_tid)
+        self.capabilities.attach(detail)
         detail["claimed"] = True
         detail["branch_is_temporary"] = is_internal_branch(detail["task"].get("branch"))
         return detail
@@ -1466,6 +1473,7 @@ class HubService:
                         )
 
         detail = self.get_task(tid)
+        self.capabilities.attach(detail)
         detail["handed_off"] = True
         detail["branch_is_temporary"] = is_internal_branch(detail["task"].get("branch"))
         return detail
@@ -1545,7 +1553,9 @@ class HubService:
             if ev["event_type"] in key_event_types
         ][-10:]
 
+        capabilities = self.capabilities.summary(task["id"])
         return {
+            **({"capabilities": capabilities} if capabilities else {}),
             "task": {
                 "id": task["id"],
                 "title": task["title"],
@@ -1682,6 +1692,10 @@ class HubService:
             inlined_files=inlined_files,
             is_followup=is_followup,
         )
+
+        capabilities = self.capabilities.summary(tid)
+        if capabilities:
+            prompt_text += f"\n需要其他本地能力时可检索：{capabilities['find']}\n"
 
         res = invoke_peer_cli(
             peer_name=peer,
@@ -2051,6 +2065,15 @@ class HubService:
                 )
             return self.get_task(tid)
 
+    def _cleanup_worktree(self, tid, project, path, force):
+        detached = self.capabilities.sync(tid, detach=True)
+        if detached["warnings"]:
+            return False, " / ".join(detached["warnings"])
+        removed, message = cleanup_task_worktree(project, path, force=force)
+        if not removed and detached["targets"]:
+            self.capabilities.sync(tid)
+        return removed, message
+
     def complete_task(
         self,
         task_id: str,
@@ -2080,7 +2103,7 @@ class HubService:
                     project_cfg = _row_to_project(prow)
 
         if cleanup_worktree and wt_path:
-            wt_cleaned, wt_msg = cleanup_task_worktree(project_cfg, wt_path, force=force_cleanup)
+            wt_cleaned, wt_msg = self._cleanup_worktree(tid, project_cfg, wt_path, force_cleanup)
 
         with self._conn() as conn:
             with write_tx(conn):
@@ -2154,7 +2177,7 @@ class HubService:
                     project_cfg = _row_to_project(prow)
 
         if cleanup_worktree and wt_path:
-            wt_cleaned, wt_msg = cleanup_task_worktree(project_cfg, wt_path, force=force_cleanup)
+            wt_cleaned, wt_msg = self._cleanup_worktree(tid, project_cfg, wt_path, force_cleanup)
 
         with self._conn() as conn:
             with write_tx(conn):
