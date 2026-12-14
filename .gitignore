@@ -1,0 +1,26 @@
+# Per-machine runtime data (SQLite DB, backups, logs, worktrees)
+.local/
+.worktrees/
+locks/
+.tmp/
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+dist/
+build/
+
+# Workspace installations and private exports
+.runtime/
+.env
+.env.*
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+*.jsonl
+*.bundle
+*.whl
