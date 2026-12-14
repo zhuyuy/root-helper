@@ -55,8 +55,14 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
     capability_cli.add_commands(sub)
 
-    # init
-    sub.add_parser("init", help="Initialize .local/hub.db and runtime directories.")
+    sub.add_parser("init", help="Initialize workspace data, directories and instructions.")
+    sub.add_parser("sync", help="Refresh AGENTS.md and the CLAUDE.md reference.")
+    sub.add_parser("doctor", help="Check workspace health without applying changes.")
+    maintenance = sub.add_parser("self", help="Maintain the workspace installation.")
+    update = maintenance.add_subparsers(dest="action", required=True).add_parser(
+        "update", help="Back up and upgrade from the registered root-helper project or a local wheel."
+    )
+    update.add_argument("--wheel", type=Path, help="Install this local root-helper wheel instead of fetching Git.")
 
     jobs = sub.add_parser("job", help="Register and transfer long-running jobs.")
     job_sub = jobs.add_subparsers(dest="action", required=True)
@@ -325,14 +331,19 @@ def _dispatch(args: argparse.Namespace, svc: HubService) -> Any:
     if cmd == "capability":
         return capability_cli.dispatch(args, svc.capabilities)
 
-    if cmd == "init":
-        result = svc.init_hub()
-        template = Path(__file__).with_name("templates") / "workspace.md"
-        for name in ("AGENTS.md", "CLAUDE.md"):
-            dest = svc.paths.root / name
-            if not dest.exists():
-                dest.write_bytes(template.read_bytes())
+    if cmd in ("init", "sync", "doctor"):
+        from .workspace import doctor, sync_instructions
+
+        if cmd == "doctor":
+            return doctor(svc.paths)
+        result = svc.init_hub() if cmd == "init" else {}
+        result["instructions"] = sync_instructions(svc.paths)
         return result
+
+    if cmd == "self":
+        from .update import update_workspace
+
+        return update_workspace(svc, args.wheel)
 
     if cmd == "project":
         if args.project_cmd == "list":
@@ -617,7 +628,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         result = _dispatch(args, svc)
         if result is not None:
             print(json.dumps(result, ensure_ascii=False, indent=2))
-        return 0
+        return 1 if args.cmd == "doctor" and not result["ok"] else 0
     except HubError as exc:
         print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return exc.code
