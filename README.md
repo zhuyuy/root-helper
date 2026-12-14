@@ -101,10 +101,19 @@ root-helper capability collect skill:notes --source "$HOME/.agents/skills/notes"
 root-helper capability forget skill:notes --source "$HOME/.codex/skills/notes"
 ```
 
+### 手动归档
+
+在任务卡片或详情中点击「归档」可收起待认领、开发中、阻塞或待审阅的任务。归档释放认领锁，停止巡检跟踪，保留工作树、MR 和历史记录。正在运行的进程需单独停止。归档不计入完成或取消，也不满足下游任务的依赖。勾选「只看归档」可搜索并恢复到待认领。命令行可用 `root-helper list --status archived` 查询。
+
+### 能力包
+
+两个及以上 Skill 的名称在首个连字符前相同时自动成包，例如 `agentkit-*` 和 `lark-*`。展开可单独设置成员。在同一范围，单项优先于包。整包设置会重置本层单项设置，并适用于后续加入的同前缀 Skill。更具体的项目或任务设置仍优先。
+
 ### 配置项目组和工作树
 
 ```powershell
 root-helper capability group backend --projects my-app,my-api
+root-helper capability set pack:agentkit --mode demand --group backend
 root-helper capability set skill:notes mcp:docs --mode always --group backend
 root-helper capability set mcp:docs --mode off --project my-api
 root-helper capability set mcp:docs --mode always --task <任务号>

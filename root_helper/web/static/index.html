@@ -542,6 +542,19 @@
       background: var(--surface-muted);
     }
 
+    #view-metrics :is(th, td) { white-space: nowrap; }
+    #m-completed-tbody td:nth-child(3), #m-inprog-tbody td:nth-child(4) {
+      width: 100%; min-width: 300px; white-space: normal; overflow-wrap: anywhere;
+    }
+    #m-completed-tbody td:nth-child(5) {
+      max-width: 180px; white-space: normal; overflow-wrap: anywhere;
+    }
+    #kanban-board.archive-view { grid-template-columns: minmax(0, 1fr); }
+    .card-meta > span { min-width: 0; overflow-wrap: anywhere; }
+    .card-meta > button { flex: none; white-space: nowrap; }
+    .archive-view .card { max-width: 820px; }
+    .dot-archived { background: var(--muted); }
+
     /* Modal & Drawer */
     .backdrop {
       position: fixed;
@@ -787,6 +800,9 @@
         <input type="text" id="f-epic" placeholder="Epic 筛选" style="width:140px;" />
         <label class="checkbox-label">
           <input type="checkbox" id="f-cancelled" /> 显示已取消
+        </label>
+        <label class="checkbox-label">
+          <input type="checkbox" id="f-archived" /> 只看归档
         </label>
         <button type="button" class="btn btn-sm" id="btn-refresh">立即刷新</button>
       </div>
@@ -1414,7 +1430,10 @@
       if (type) qs.set("type", type);
       if (prio) qs.set("priority", prio);
       if (epic) qs.set("epic", epic);
-      if (incCan) qs.set("include_cancelled", "1");
+      const archive = document.getElementById("f-archived").checked;
+      document.getElementById("f-cancelled").disabled = archive;
+      if (archive) qs.set("status", "archived");
+      else if (incCan) qs.set("include_cancelled", "1");
 
       const data = await api("/api/tasks?" + qs.toString());
       state.tasks = data.tasks || [];
@@ -1542,7 +1561,9 @@
       const blockedBanner = t.status === "blocked" && t.blocked_reason
         ? `<div style="font-size:12px; color:var(--danger); background:var(--danger-soft); padding:5px 8px; border-radius:6px; margin-bottom:6px;">${esc(t.blocked_reason)}</div>`
         : "";
-      const dispatchBtn = t.status !== "done" && t.status !== "cancelled"
+      const canArchive = ["ready", "active", "blocked", "review"].includes(t.status);
+      const archiveAction = t.status === "archived" ? "restore" : "archive";
+      const dispatchBtn = canArchive
         ? `<button type="button" class="copy-btn" data-copy="${esc(buildPromptSnippet(t.id, t.status === 'ready' ? 'claim' : 'handoff', t.status))}" data-toast="已复制 ${esc(t.id)} 派单指令" onclick="handleCopyBtn(event)">派单</button>`
         : "";
 
@@ -1572,6 +1593,8 @@
           <div class="card-meta">
             <span>${t.owner ? `<code>${esc(t.owner)}</code>` : fmtTime(t.updated_at)}</span>
             <span>${mrLink}</span>
+            ${canArchive || t.status === "archived" ? `<button type="button" class="copy-btn"
+              onclick="event.stopPropagation(); doAction('${archiveAction}', '${esc(t.id)}')">${canArchive ? "归档" : "恢复"}</button>` : ""}
           </div>
         </article>
       `;
@@ -1585,11 +1608,12 @@
 
     function renderBoard() {
       const showCancelled = document.getElementById("f-cancelled").checked;
-      const cols = showCancelled
+      const archive = document.getElementById("f-archived").checked;
+      const cols = archive ? [{ key: "archived", label: "已归档" }] : showCancelled
         ? [...COLUMNS, { key: "cancelled", label: "已取消 (Cancelled)" }]
         : COLUMNS;
       const board = document.getElementById("kanban-board");
-      board.className = "board" + (showCancelled ? " with-cancelled" : "");
+      board.className = archive ? "board archive-view" : "board" + (showCancelled ? " with-cancelled" : "");
 
       const grouped = Object.fromEntries(cols.map(c => [c.key, []]));
       for (const t of state.tasks) {
@@ -1733,11 +1757,15 @@
           btns.push(`<button type="button" class="btn btn-ok btn-sm" onclick="doAction('done')">直接完成 → Done</button>`);
           btns.push(`<button type="button" class="btn btn-warn btn-sm" onclick="doAction('block')">标记阻塞</button>`);
         }
-        if (t.status !== "done" && t.status !== "cancelled") {
+        if (!["done", "cancelled", "archived"].includes(t.status)) {
+          btns.push(`<button type="button" class="btn btn-sm" onclick="doAction('archive')">归档</button>`);
           btns.push(`<button type="button" class="btn btn-danger btn-sm" onclick="doAction('cancel')">取消任务</button>`);
         }
         if (t.status === "done" || t.status === "cancelled") {
           btns.push(`<button type="button" class="btn btn-sm" onclick="doAction('reopen')">重新打开 → Ready</button>`);
+        }
+        if (t.status === "archived") {
+          btns.push(`<button type="button" class="btn btn-sm" onclick="doAction('restore')">恢复到待认领</button>`);
         }
         document.getElementById("dt-actions").innerHTML = btns.join("");
 
@@ -1827,8 +1855,8 @@
       openModal("modal-handoff");
     }
 
-    async function doAction(action) {
-      const tid = state.selectedTaskId;
+    async function doAction(action, tid = state.selectedTaskId) {
+      if (action === "archive" && !confirm(`归档 ${tid}？将释放认领锁，停止自动跟踪，保留工作树和 MR。可从「只看归档」恢复到待认领。`)) return;
       if (!tid) return;
       const payload = { action, actor: "human" };
       if (action === "block") {
@@ -1858,6 +1886,11 @@
           method: "POST",
           body: JSON.stringify(payload),
         });
+        if (action === "archive" || action === "restore") {
+          if (state.selectedTaskId === tid) closeDrawer();
+          toast(action === "archive" ? "已归档，可在「只看归档」中恢复" : "已恢复到待认领");
+          return await Promise.all([loadTasks(), loadProjects()]);
+        }
         toast(`任务 ${tid} 已执行 ${action}`);
         await Promise.all([loadTasks(), loadProjects()]);
         await openTaskDrawer(tid);
@@ -2010,7 +2043,7 @@
     ["f-query", "f-epic"].forEach(id => {
       document.getElementById(id).addEventListener("input", () => loadTasks());
     });
-    ["f-project", "f-type", "f-priority", "f-cancelled"].forEach(id => {
+    ["f-project", "f-type", "f-priority", "f-cancelled", "f-archived"].forEach(id => {
       document.getElementById(id).addEventListener("change", () => loadTasks());
     });
     document.getElementById("btn-refresh").addEventListener("click", () => Promise.all([loadProjects(), loadTasks()]));

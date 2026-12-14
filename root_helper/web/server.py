@@ -267,6 +267,8 @@ def create_server(service: HubService, host: str = "127.0.0.1", port: int = 8787
                             cleanup_worktree=bool(body.get("cleanup_worktree", True)),
                             actor=actor,
                         )
+                    elif action in ("archive", "restore"):
+                        res = service.archive_task(task_id, restore=action == "restore", actor=actor)
                     elif action == "cancel":
                         res = service.cancel_task(
                             task_id,

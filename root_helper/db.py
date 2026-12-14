@@ -11,7 +11,35 @@ from typing import Iterator
 
 from .config import HubPaths
 
-SCHEMA_VERSION = "3"
+SCHEMA_VERSION = "4"
+
+TASK_SCHEMA = """CREATE TABLE IF NOT EXISTS tasks (
+    id             TEXT PRIMARY KEY,
+    uid            TEXT NOT NULL UNIQUE,
+    project_key    TEXT REFERENCES projects(key) ON UPDATE CASCADE ON DELETE SET NULL,
+    title          TEXT NOT NULL,
+    description    TEXT NOT NULL DEFAULT '',
+    type           TEXT NOT NULL DEFAULT 'code' CHECK (type IN ('code', 'doc', 'research', 'ops', 'personal')),
+    priority       TEXT NOT NULL DEFAULT 'P1' CHECK (priority IN ('P0', 'P1', 'P2')),
+    status         TEXT NOT NULL DEFAULT 'ready' CHECK (status IN ('ready', 'active', 'blocked', 'review', 'done', 'cancelled', 'archived')),
+    epic           TEXT,
+    tags_json      TEXT NOT NULL DEFAULT '[]',
+    owner          TEXT,
+    owner_role     TEXT,
+    claimed_at     TEXT,
+    lease_until    TEXT,
+    worktree_path  TEXT,
+    branch         TEXT,
+    mr_url         TEXT,
+    mr_merged_at   TEXT,
+    blocked_reason TEXT,
+    summary        TEXT NOT NULL DEFAULT '',
+    source         TEXT NOT NULL DEFAULT 'cli',
+    rework_count   INTEGER NOT NULL DEFAULT 0 CHECK (rework_count >= 0),
+    created_at     TEXT NOT NULL,
+    updated_at     TEXT NOT NULL,
+    completed_at   TEXT
+);"""
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS hub_meta (
@@ -66,33 +94,7 @@ CREATE TABLE IF NOT EXISTS capability_files (
     manifest TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS tasks (
-    id             TEXT PRIMARY KEY,
-    uid            TEXT NOT NULL UNIQUE,
-    project_key    TEXT REFERENCES projects(key) ON UPDATE CASCADE ON DELETE SET NULL,
-    title          TEXT NOT NULL,
-    description    TEXT NOT NULL DEFAULT '',
-    type           TEXT NOT NULL DEFAULT 'code' CHECK (type IN ('code', 'doc', 'research', 'ops', 'personal')),
-    priority       TEXT NOT NULL DEFAULT 'P1' CHECK (priority IN ('P0', 'P1', 'P2')),
-    status         TEXT NOT NULL DEFAULT 'ready' CHECK (status IN ('ready', 'active', 'blocked', 'review', 'done', 'cancelled')),
-    epic           TEXT,
-    tags_json      TEXT NOT NULL DEFAULT '[]',
-    owner          TEXT,
-    owner_role     TEXT,
-    claimed_at     TEXT,
-    lease_until    TEXT,
-    worktree_path  TEXT,
-    branch         TEXT,
-    mr_url         TEXT,
-    mr_merged_at   TEXT,
-    blocked_reason TEXT,
-    summary        TEXT NOT NULL DEFAULT '',
-    source         TEXT NOT NULL DEFAULT 'cli',
-    rework_count   INTEGER NOT NULL DEFAULT 0 CHECK (rework_count >= 0),
-    created_at     TEXT NOT NULL,
-    updated_at     TEXT NOT NULL,
-    completed_at   TEXT
-);
+""" + TASK_SCHEMA + """
 
 CREATE TABLE IF NOT EXISTS task_dependencies (
     task_id       TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -276,6 +278,24 @@ def _migrate_existing_schema(conn: sqlite3.Connection) -> None:
         if "owner_role" not in cols:
             with write_tx(conn):
                 conn.execute("ALTER TABLE tasks ADD COLUMN owner_role TEXT")
+
+        # SQLite needs a table rebuild to extend the status CHECK constraint.
+        sql = conn.execute("SELECT sql FROM sqlite_master WHERE name='tasks'").fetchone()[0]
+        if "'archived'" not in sql:
+            conn.execute("PRAGMA foreign_keys=OFF")
+            try:
+                with write_tx(conn):
+                    conn.execute("DROP VIEW IF EXISTS v_task_metrics")
+                    conn.execute("DROP VIEW IF EXISTS v_task_ready_queue")
+                    conn.execute(TASK_SCHEMA.replace("tasks (", "tasks_new ("))
+                    names = ", ".join(r["name"] for r in conn.execute("PRAGMA table_info(tasks_new)"))
+                    conn.execute(f"INSERT INTO tasks_new ({names}) SELECT {names} FROM tasks")
+                    conn.execute("DROP TABLE tasks")
+                    conn.execute("ALTER TABLE tasks_new RENAME TO tasks")
+                    if conn.execute("PRAGMA foreign_key_check").fetchone():
+                        raise sqlite3.IntegrityError("Invalid task references during migration")
+            finally:
+                conn.execute("PRAGMA foreign_keys=ON")
 
 
 def init_db(paths: HubPaths) -> sqlite3.Connection:
