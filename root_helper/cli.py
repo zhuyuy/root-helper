@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, List, Optional
 
 from . import __version__
+from . import capability_cli
 from .config import get_hub_paths
 from .migrate_legacy import migrate_legacy_root
 from .service import (
@@ -52,6 +53,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Override hub root directory (defaults to ROOT_HELPER_HOME, COORD_ROOT, a .runtime workspace or the current directory).",
     )
     sub = p.add_subparsers(dest="cmd", required=True)
+    capability_cli.add_commands(sub)
 
     # init
     sub.add_parser("init", help="Initialize .local/hub.db and runtime directories.")
@@ -319,6 +321,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _dispatch(args: argparse.Namespace, svc: HubService) -> Any:
     cmd = args.cmd
+
+    if cmd == "capability":
+        return capability_cli.dispatch(args, svc.capabilities)
 
     if cmd == "init":
         result = svc.init_hub()

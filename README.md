@@ -67,6 +67,58 @@ root-helper tick
 root-helper metrics --period weekly --date YYYY-MM-DD
 ```
 
+## 能力管理
+
+在看板的「能力管理」页选择全局、项目组、项目或临时任务，可以按名称、描述或来源搜索，查看重复来源，单独或批量调整状态。每个项目可以加入一个组，按 **任务 → 项目 → 项目组 → 全局** 查找第一条明确设置。「继承」移除本层设置。新登记的能力默认按需。
+
+| 状态 | Skill | MCP | CLI |
+| --- | --- | --- | --- |
+| 常驻 `always` | 分发完整技能目录 | 写入所选客户端的项目配置 | 在检索入口列出命令名称 |
+| 按需 `demand` | 检索后读取正文 | 可查用途和客户端，使用前可在任务内改为常驻 | 可查命令与说明 |
+| 停用 `off` | 保留记录，不再检索或分发 | 保留记录，移除由本工具分发的连接 | 不再推荐，不修改 PATH |
+
+### 登记和查询
+
+在本地库 `.local/capabilities/skills/<名称>/SKILL.md` 添加技能，或登记已有目录。扫描只读取指定目录本身或它的直接子目录，记录来源，不移动原件。无参数时扫描本地库和个人目录 `~/.agents/skills`、`~/.codex/skills`、`~/.gemini/config/skills`、`~/.claude/skills`。技能元数据支持常见的单行名称和单行或折行描述。
+
+```powershell
+root-helper capability scan
+root-helper capability scan ./my-skills ./other-skills
+root-helper capability add-cli gh --description "GitHub 仓库与 PR"
+root-helper capability add-mcp docs --description "项目文档" --file ./docs.json --clients codex,antigravity
+root-helper capability list --global
+root-helper capability find "项目 文档" --project my-app --limit 3
+root-helper capability show skill:notes --task <任务号>
+```
+
+MCP 文件只描述单个服务。例如 `{"command":"example-mcp","args":["--stdio"]}` 或 `{"url":"https://example.com/mcp"}`。前者可选 `env`，后者可选 `headers`，值均为字符串映射。默认分发给 codex、antigravity 和 claude。定义保存在本机数据库，常驻时会写入工作树，避免直接填写密钥。看板与检索结果不返回连接参数。客户端自行处理连接、信任及授权。
+
+同名 Skill 合并展示，可切换首选来源。仅比较入口文件，其他脚本和引用仍可能不同。个人目录仍由客户端独立扫描。如果希望某项只在指定项目出现，核对路径后用 `collect` 将原目录移入本地库。每个副本需要单独收纳，链接目录请在原安装工具中处理。`forget` 只移除登记，重新扫描可以找回。
+
+```powershell
+root-helper capability prefer skill:notes --source "$HOME/.agents/skills/notes"
+root-helper capability collect skill:notes --source "$HOME/.agents/skills/notes"
+root-helper capability forget skill:notes --source "$HOME/.codex/skills/notes"
+```
+
+### 配置项目组和工作树
+
+```powershell
+root-helper capability group backend --projects my-app,my-api
+root-helper capability set skill:notes mcp:docs --mode always --group backend
+root-helper capability set mcp:docs --mode off --project my-api
+root-helper capability set mcp:docs --mode always --task <任务号>
+root-helper capability set mcp:docs --mode inherit --task <任务号>
+root-helper capability list --project my-api
+root-helper capability sync
+```
+
+`group --projects` 替换组成员，移入的项目会离开原组。`group backend --remove` 解散项目组，保留项目单独设置。`set` 省略范围时设置本工作空间的全局默认。`list`、`find`、`show` 省略范围时从当前工作树或已登记的项目目录识别，其他位置使用全局默认。跨项目对话建议显式传 `--task`。
+
+保存规则后同步到工作空间与已有隔离工作树。`claim`、`handoff` 自动应用任务规则，`brief` 显示常驻项及检索命令。存在可用能力时会生成轻量的 `find-capabilities` 入口。修改源文件后重新扫描或执行 `sync`。已打开的客户端可能需要刷新或新开会话。
+
+Skill 复制到 `.agents/skills` 和 `.claude/skills`，MCP 分别写入 `.codex/config.toml`、`.agents/mcp_config.json`、`.mcp.json`。不会向登记项目的主目录分发。已有同名技能目录、已有客户端配置和手工改过的文件会保留并提示，冲突项不会自动合并。通过仓库本地 Git 配置的 `includeIf.gitdir` 仅在对应工作树忽略生成文件，保留原有用户忽略规则。正常回收时移除对应设置和生成文件。能力来源、分组及偏好只留在本机，不随任务 JSONL 快照导出。
+
 ## 自定义扩展跨 CLI 节点（`.local/peers.json`）
 
 除内置的 `claude`、`codex`、`gemini` 和 `acpx:<agent>` 外，可在 `.local/peers.json` 中覆盖可执行路径（如 WSL 包装）或接入任意新 CLI：

@@ -85,6 +85,16 @@ def create_server(service: HubService, host: str = "127.0.0.1", port: int = 8787
                     self._send_bytes(HTTPStatus.OK, html, "text/html; charset=utf-8")
                     return
 
+                if path in ("/capabilities.js", "/capabilities.css"):
+                    mime = "text/javascript" if path.endswith(".js") else "text/css"
+                    self._send_bytes(HTTPStatus.OK, (STATIC_DIR / path[1:]).read_bytes(), mime + "; charset=utf-8")
+                    return
+
+                if path == "/api/capabilities":
+                    data = service.capabilities.catalog(**{k: qs.get(k) for k in ("group", "project", "task")})
+                    self._send_json(HTTPStatus.OK, data)
+                    return
+
                 if path == "/api/health":
                     self._send_json(HTTPStatus.OK, {"status": "ok", "pid": os.getpid(), "version": __version__, **service.init_hub()})
                     return
@@ -171,6 +181,24 @@ def create_server(service: HubService, host: str = "127.0.0.1", port: int = 8787
             def _run() -> None:
                 path, _ = self._parse_url()
                 body = self._read_json_body()
+                if path == "/api/capabilities":
+                    registry = service.capabilities
+                    action = body.get("action")
+                    if action == "scan":
+                        res = registry.scan()
+                    elif action == "group":
+                        res = registry.group(body.get("name", ""), body.get("projects"), remove=body.get("remove") is True)
+                    elif action == "set":
+                        scope = {k: body.get(k) for k in ("group", "project", "task")}
+                        res = registry.set_mode(body.get("keys"), body.get("mode"), **scope)
+                    elif action == "prefer":
+                        res = registry.source(body.get("key"), body.get("source"), action)
+                    elif action == "sync":
+                        res = registry.sync()
+                    else:
+                        raise HubError("Unknown capability action.")
+                    self._send_json(HTTPStatus.OK, res)
+                    return
 
                 if path == "/api/projects":
                     proj = service.upsert_project(

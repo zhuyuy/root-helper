@@ -88,6 +88,10 @@
 
 ---
 
+### 2.4 按任务查找本地能力
+
+已登记能力时，`claim`、`handoff` 和 `brief` 会给出当前任务的常驻项与检索入口。现有工具不足时，用 `root-helper capability find "关键词" --task <TASK-ID>` 查询，再用 `root-helper capability show <类型:名称> --task <TASK-ID>` 读取匹配项。按需使用 Skill 不改变默认配置。跨项目时始终选用当前任务的范围。
+
 ## 3. 定时巡检、实时 Web 看板与周期报告数据协议
 
 - **自动 MR 合并同步（`tick`）**：

@@ -725,6 +725,8 @@
       .focus-grid { grid-template-columns: 1fr; }
     }
   </style>
+  <link rel="stylesheet" href="/capabilities.css" />
+  <script defer src="/capabilities.js"></script>
 </head>
 <body>
   <div id="live-announcer" class="sr-only" role="status" aria-live="polite"></div>
@@ -742,6 +744,7 @@
       <button type="button" class="nav-tab active" data-view="kanban">任务看板</button>
       <button type="button" class="nav-tab" data-view="metrics">周期指标</button>
       <button type="button" class="nav-tab" data-view="projects">项目管理</button>
+      <button type="button" class="nav-tab" data-view="capabilities">能力管理</button>
     </nav>
 
     <div class="actions">
@@ -862,6 +865,69 @@
           </table>
         </div>
       </div>
+    </section>
+
+    <section id="view-capabilities" class="view-panel">
+      <div class="cap-header">
+        <div>
+          <h2>能力管理</h2>
+          <p>按项目组分配 Skill、MCP 和 CLI。工作树自动继承，单个项目和任务可以另行设置。</p>
+        </div>
+        <div class="actions">
+          <button class="btn" id="cap-sync">重新分发</button>
+          <button class="btn btn-primary" id="cap-add">登记能力</button>
+        </div>
+      </div>
+      <div id="cap-notice" role="status" hidden></div>
+      <div class="cap-layout">
+        <aside class="panel-box cap-sidebar">
+          <h3>配置范围</h3>
+          <div id="cap-scopes"></div>
+          <button class="btn btn-sm" id="cap-create">＋ 新建项目组</button>
+          <label>项目<select id="cap-project"></select></label>
+          <label>临时任务<select id="cap-task"></select></label>
+          <div class="cap-guide">
+            <b>常驻</b>　分发到客户端目录<br>
+            <b>按需</b>　仅在检索时返回<br>
+            <b>停用</b>　从检索和分发中移除
+          </div>
+        </aside>
+        <div class="panel-box cap-content">
+          <div class="cap-header">
+            <div><h3 id="cap-heading"></h3><p id="cap-stats"></p></div>
+            <button id="cap-edit" class="btn btn-sm" hidden>管理成员</button>
+          </div>
+          <div class="cap-toolbar">
+            <input type="search" id="cap-search" aria-label="查找能力" placeholder="搜索名称、描述或路径" />
+            <select id="cap-kind" aria-label="类型"><option value="">全部类型</option><option value="skill">Skill</option><option value="mcp">MCP</option><option value="cli">CLI</option></select>
+            <select id="cap-filter" aria-label="状态"><option value="">全部状态</option><option value="always">常驻</option><option value="demand">按需</option><option value="off">停用</option><option value="duplicate">重复来源</option></select>
+          </div>
+          <div id="cap-batch" class="actions" hidden>
+            <b id="cap-count"></b>
+            <button class="btn btn-sm" data-mode="always">常驻</button>
+            <button class="btn btn-sm" data-mode="demand">按需</button>
+            <button class="btn btn-sm" data-mode="off">停用</button>
+            <button class="btn btn-sm" data-mode="inherit">恢复继承</button>
+          </div>
+          <div class="cap-scroll">
+            <table>
+              <thead><tr><th><input type="checkbox" id="cap-all" aria-label="全选筛选结果"></th><th>能力与来源</th><th>当前生效规则</th><th>本层设置</th></tr></thead>
+              <tbody id="cap-rows"></tbody>
+            </table>
+          </div>
+          <p class="cap-foot">仅管理本工作空间和隔离工作树。外部来源仍可能被客户端直接加载。CLI 设置仅控制发现，不修改 PATH。配置变更后可按需新开会话。</p>
+        </div>
+      </div>
+      <dialog id="cap-dialog">
+        <form id="cap-form">
+          <div class="cap-header"><h3 id="cap-title"></h3><button type="button" class="btn btn-sm" id="cap-close">关闭</button></div>
+          <div id="cap-body"></div>
+          <div class="actions">
+            <button type="button" id="cap-delete" class="btn btn-danger" hidden>删除组</button>
+            <button class="btn btn-primary" id="cap-save">保存</button>
+          </div>
+        </form>
+      </dialog>
     </section>
 
     <!-- PROJECTS VIEW -->
@@ -1937,6 +2003,7 @@
         document.getElementById(`view-${v}`).classList.add("active");
         if (v === "metrics") await loadMetrics();
         if (v === "projects") await loadProjects();
+        if (v === "capabilities") await loadCapabilities();
       });
     });
 
