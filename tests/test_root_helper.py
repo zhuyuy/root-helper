@@ -303,11 +303,11 @@ class RootHelperTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
-    def test_schema_v2_auto_migration_and_charter_parity(self) -> None:
+    def test_schema_v2_auto_migration_and_charter_reference(self) -> None:
         root_repo = Path(__file__).resolve().parent.parent
-        agents_md = (root_repo / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertTrue((root_repo / "AGENTS.md").is_file())
         claude_md = (root_repo / "CLAUDE.md").read_text(encoding="utf-8")
-        self.assertEqual(agents_md, claude_md, "AGENTS.md and CLAUDE.md must stay identical")
+        self.assertEqual(claude_md.strip(), "@AGENTS.md")
 
         v2_hub = self.tmp_root / "v2-hub"
         v2_db = v2_hub / ".local" / "hub.db"

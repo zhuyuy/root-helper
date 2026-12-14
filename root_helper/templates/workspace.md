@@ -116,3 +116,9 @@
   root-helper export --output backup.jsonl
   root-helper import backup.jsonl [--skip-projects]
   ```
+
+## 4. 工作空间维护
+
+- `root-helper doctor` 只读检查目录、运行环境、数据库与协作规范。
+- `root-helper sync` 同步本文件的标准区。个人规范写在标准区之外。`CLAUDE.md` 只引用本文件。
+- `root-helper self update` 从已登记的 root-helper 项目获取目标分支，备份、安装并迁移当前工作空间，按原状态恢复后台看板。仅在用户要求升级时执行。
