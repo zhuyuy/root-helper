@@ -352,7 +352,7 @@ class RootHelperTests(unittest.TestCase):
 
         migrated_svc = HubService(get_hub_paths(str(v2_hub)))
         info = migrated_svc.init_hub()
-        self.assertEqual(info["meta"]["schema_version"], "3")
+        self.assertEqual(info["meta"]["schema_version"], "4")
         fetched = migrated_svc.get_task("TASK-20000101-001")["task"]
         self.assertEqual(fetched["title"], "Pre-v3 task")
         self.assertIsNone(fetched["owner_role"])

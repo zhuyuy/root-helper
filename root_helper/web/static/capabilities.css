@@ -54,3 +54,9 @@
   #cap-create { grid-column:2; grid-row:1; }
   .cap-guide { display:none; }
 }
+
+.cap-scroll .pack-row { background:var(--surface-muted); }
+.pack-row td { vertical-align:middle; }
+.pack-row button { border:0; background:none; padding:0; color:inherit; font:inherit; font-weight:650; cursor:pointer; }
+.pack-row button:disabled { cursor:default; }
+.pack-row .cap-type { margin-left:6px; color:var(--accent); background:var(--accent-soft); }

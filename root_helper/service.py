@@ -29,7 +29,7 @@ from .git_ops import (
 )
 from .peers import build_consultation_prompt, inspect_peers, invoke_peer_cli
 
-TASK_STATUSES = ("ready", "active", "blocked", "review", "done", "cancelled")
+TASK_STATUSES = ("ready", "active", "blocked", "review", "done", "cancelled", "archived")
 TASK_TYPES = ("code", "doc", "research", "ops", "personal")
 TASK_PRIORITIES = ("P0", "P1", "P2")
 PERIOD_TYPES = ("daily", "weekly", "monthly", "quarterly", "yearly", "all")
@@ -880,8 +880,10 @@ class HubService:
                 placeholders = ",".join("?" for _ in statuses)
                 where.append(f"t.status IN ({placeholders})")
                 params.extend(statuses)
-            elif not include_cancelled:
-                where.append("t.status <> 'cancelled'")
+            else:
+                where.append("t.status <> 'archived'")
+                if not include_cancelled:
+                    where.append("t.status <> 'cancelled'")
 
             if project:
                 proj = self._resolve_project(conn, project)
@@ -1888,7 +1890,7 @@ class HubService:
                 row = self._get_task_row(conn, task_id)
                 tid = row["id"]
                 prev = row["status"]
-                if prev in ("done", "cancelled"):
+                if prev in ("done", "cancelled", "archived"):
                     raise HubError(f"Task {tid} is already '{prev}'.", http_status=409)
                 actor = (agent or row["owner"] or "human").strip()
                 ts = now_iso()
@@ -2094,6 +2096,8 @@ class HubService:
         with self._conn() as conn:
             row = self._get_task_row(conn, task_id)
             tid = row["id"]
+            if row["status"] == "archived":
+                raise HubError("Restore the archived task first.", http_status=409)
             wt_path = row["worktree_path"]
             if row["project_key"]:
                 prow = conn.execute(
@@ -2109,6 +2113,8 @@ class HubService:
             with write_tx(conn):
                 row = self._get_task_row(conn, tid)
                 prev = row["status"]
+                if prev == "archived":
+                    raise HubError("Restore the archived task first.", http_status=409)
                 ts = now_iso()
                 new_summary = summary.strip() if summary and summary.strip() else row["summary"]
                 if not new_summary and note and note.strip():
@@ -2151,6 +2157,28 @@ class HubService:
         res["worktree_message"] = wt_msg
         return res
 
+    def archive_task(self, task_id: str, *, restore: bool = False, actor: str = "human") -> Dict[str, Any]:
+        with self._conn() as conn, write_tx(conn):
+            row = self._get_task_row(conn, task_id)
+            tid, prev = row["id"], row["status"]
+            allowed = ("archived",) if restore else ("ready", "active", "blocked", "review")
+            if prev not in allowed:
+                raise HubError(f"Cannot {'restore' if restore else 'archive'} task in {prev}.", http_status=409)
+            status = "ready" if restore else "archived"
+            ts = now_iso()
+            conn.execute(
+                """UPDATE tasks SET status=?, owner=NULL, owner_role=NULL, lease_until=NULL,
+                   blocked_reason=CASE WHEN ? THEN NULL ELSE blocked_reason END, updated_at=? WHERE id=?""",
+                (status, restore, ts, tid),
+            )
+            self._add_event(
+                conn, task_id=tid, actor=actor, event_type="restored" if restore else "archived",
+                from_status=prev, to_status=status, created_at=ts,
+                message="从归档恢复到待认领" if restore else "手动归档，保留工作树和任务记录",
+                payload={"previous_owner": row["owner"]},
+            )
+        return self.get_task(tid)
+
     def cancel_task(
         self,
         task_id: str,
@@ -2168,6 +2196,8 @@ class HubService:
         with self._conn() as conn:
             row = self._get_task_row(conn, task_id)
             tid = row["id"]
+            if row["status"] == "archived":
+                raise HubError("Restore the archived task first.", http_status=409)
             wt_path = row["worktree_path"]
             if row["project_key"]:
                 prow = conn.execute(
@@ -2183,6 +2213,8 @@ class HubService:
             with write_tx(conn):
                 row = self._get_task_row(conn, tid)
                 prev = row["status"]
+                if prev == "archived":
+                    raise HubError("Restore the archived task first.", http_status=409)
                 ts = now_iso()
                 new_wt = None if wt_cleaned else row["worktree_path"]
                 conn.execute(

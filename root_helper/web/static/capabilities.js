@@ -1,6 +1,7 @@
 (function initCapabilities() {
   const el = id => document.getElementById("cap-" + id);
   const labels = { always: "常驻", demand: "按需", off: "停用", inherit: "继承" };
+  const expanded = new Set();
   let data, scope = {}, visible = [], editing = "";
   const options = (rows, value) => rows.map(([k, label]) =>
     `<option value="${esc(k)}" ${k === value ? "selected" : ""}>${esc(label)}</option>`).join("");
@@ -45,7 +46,14 @@
     visible = data.items.filter(item => (!kind || item.kind === kind)
       && (!filter || (filter === "duplicate" ? item.duplicate : filter === item.mode))
       && query.every(word => [item.key, item.description, ...item.sources].join(" ").toLowerCase().includes(word)));
-    el("rows").innerHTML = visible.map((item, idx) => {
+    const packs = new Map(), singles = [];
+    visible.forEach((item, idx) => {
+      if (!item.pack) return singles.push(idx);
+      if (!packs.has(item.pack)) packs.set(item.pack, []);
+      packs.get(item.pack).push(idx);
+    });
+    const row = (idx, hidden = false) => {
+      const item = visible[idx];
       const sourceRows = item.sources.map((s, index) => {
         const prefer = item.duplicate && index ? `<button class="btn btn-sm" data-source="${index}">选用此来源</button>` : "";
         const collect = item.external_sources?.includes(s)
@@ -55,16 +63,39 @@
       }).join("");
       const sources = item.kind === "mcp" ? `<small>${esc(item.clients.join(" · "))}</small>` :
         `<details><summary>${item.duplicate ? `重复来源 ${item.sources.length} 项，首项生效 · ${esc(item.comparison || "")}` : "查看来源"}</summary>${sourceRows}</details>`;
-      return `<tr data-index="${idx}">
+      return `<tr data-index="${idx}" ${hidden ? "hidden" : ""}>
         <td><input type="checkbox" aria-label="选择 ${esc(item.key)}" value="${esc(item.key)}"></td>
         <td><span class="cap-type ${item.kind}">${item.kind === "skill" ? "Skill" : item.kind.toUpperCase()}</span><b>${esc(item.name)}</b>
         ${item.external_sources?.length ? '<span class="cap-tag warn">客户端仍可发现</span>' : ""}
         ${item.missing ? '<span class="cap-tag warn">来源缺失</span>' : ""}
         <small>${esc(item.description)}</small>${sources}</td>
-        <td><span class="cap-tag ${item.mode}">${labels[item.mode]}</span><small>${esc(origin(item.origin))}</small></td>
+        <td><span class="cap-tag ${item.mode}">${labels[item.mode]}</span><small>${esc(origin(item.origin))}${item.via_pack ? " · 能力包" : ""}</small></td>
         <td><select aria-label="${esc(item.key)} 设置">${options(Object.entries(labels), item.override)}</select></td>
       </tr>`;
-    }).join("") || `<tr><td colspan="4" style="text-align:center;padding:44px 0;color:var(--muted)">
+    };
+    const filtering = Boolean(query[0] || filter);
+    const packRows = Array.from(packs, ([key, indices]) => {
+      const members = data.items.filter(i => i.pack === key);
+      const name = key.slice(5);
+      const title = name === "agentkit" ? "AgentKit" : name === "lark" ? "Lark" : name;
+      const open = filtering || expanded.has(key);
+      const partial = indices.length !== members.length;
+      const counts = ["always", "demand", "off"].map(mode => {
+        const count = members.filter(i => i.mode === mode).length;
+        return count ? labels[mode] + " " + count : "";
+      }).filter(Boolean).join(" · ");
+      const exceptions = members.filter(i => i.override !== "inherit").length;
+      return `<tr class="pack-row">
+        <td></td><td><button type="button" data-pack="${esc(key)}" aria-expanded="${open}" ${filtering ? "disabled" : ""}>
+          ${open ? "▾" : "▸"}　${esc(title)} <span class="cap-type">能力包</span> ${members.length} 项</button>
+          <small>${partial ? "匹配 " + indices.length + " 项，清除筛选后可整包设置" :
+            exceptions ? "本层有 " + exceptions + " 项单独设置" : "整包设置也适用于后续新增的同前缀 Skill"}</small></td>
+        <td>${counts}</td><td><select data-pack="${esc(key)}" aria-label="${esc(title)} 整包设置" ${partial ? "disabled" : ""}>
+          ${exceptions ? '<option disabled selected>单独设置</option>' : ""}
+          ${options(Object.entries(labels), exceptions ? "" : members[0].pack_override)}</select></td></tr>` +
+        indices.map(i => row(i, !open)).join("");
+    });
+    el("rows").innerHTML = [...packRows, ...singles.map(i => row(i))].join("") || `<tr><td colspan="4" style="text-align:center;padding:44px 0;color:var(--muted)">
       ${data.items.length ? "没有匹配的能力" : "还没有登记能力。点击「登记能力」扫描本机 Skill 或查看导入命令。"}
       </td></tr>`;
     updateSelection();
@@ -152,10 +183,26 @@
   el("rows").onchange = event => {
     const input = event.target;
     if (input.type === "checkbox") return updateSelection();
+    const pack = input.dataset.pack;
+    if (pack) {
+      const overrides = data.items.filter(i => i.pack === pack && i.override !== "inherit").length;
+      if (overrides && !confirm(`整包设置将清除本层 ${overrides} 项单独设置，继续吗？`)) return render();
+      return save({ action: "set", keys: [pack], mode: input.value, ...scope });
+    }
     const item = visible[input.closest("tr").dataset.index];
     save({ action: "set", keys: [item.key], mode: input.value, ...scope });
   };
   el("rows").onclick = event => {
+    const toggle = event.target.closest("button[data-pack]");
+    if (toggle) {
+      const key = toggle.dataset.pack;
+      if (expanded.has(key)) expanded.delete(key);
+      else expanded.add(key);
+      const checked = new Set(selected());
+      render();
+      el("rows").querySelectorAll("input").forEach(input => input.checked = checked.has(input.value));
+      return updateSelection();
+    }
     const button = event.target.closest("button[data-source]");
     if (!button) return;
     const item = visible[button.closest("tr").dataset.index];

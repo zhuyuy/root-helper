@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import shutil
+from collections import Counter
 from pathlib import Path
 
 from .capability_files import CLIENTS, desired_files, reconcile
@@ -110,6 +111,22 @@ class CapabilityRegistry:
                     "override": rules.get((chain[-1], key), "inherit"),
                 }
             items[key]["sources"].append(row["source"])
+        # A shared skill prefix defines a pack. Keep a configured pack even if it shrinks.
+        prefixes = {k: "pack:" + i["name"].split("-", 1)[0] for k, i in items.items()
+                    if i["kind"] == "skill" and "-" in i["name"]}
+        sizes = Counter(prefixes.values())
+        configured = {key for _, key in rules if key.startswith("pack:")}
+        for key, pack in prefixes.items():
+            if sizes[pack] < 2 and pack not in configured:
+                continue
+            item = items[key]
+            item.update(pack=pack, pack_override=rules.get((chain[-1], pack), "inherit"))
+            for level in reversed(chain):
+                if (level, key) in rules:
+                    break
+                if (level, pack) in rules:
+                    item.update(origin=level, mode=rules[level, pack], via_pack=True)
+                    break
         return items
 
     @staticmethod
@@ -274,7 +291,13 @@ class CapabilityRegistry:
             chain = self._scope(conn, **scope)
             items = self._items(conn, chain)
             for query in keys:
-                key = self._lookup(items, query)["key"]
+                members = [k for k, item in items.items() if item.get("pack") == query] if isinstance(query, str) else []
+                if members:
+                    key = query
+                    conn.executemany("DELETE FROM capability_rules WHERE scope=? AND key=?",
+                                     [(chain[-1], k) for k in members])
+                else:
+                    key = self._lookup(items, query)["key"]
                 if mode == "inherit":
                     conn.execute("DELETE FROM capability_rules WHERE scope=? AND key=?", (chain[-1], key))
                 else:
