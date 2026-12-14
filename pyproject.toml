@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "root-helper"
+dynamic = ["version"]
+description = "Zero-dependency personal development & multi-agent task coordination hub backed by SQLite WAL with a built-in Web Kanban."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+root-helper = "root_helper.cli:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "root_helper.__version__"}
+
+[tool.setuptools.packages.find]
+include = ["root_helper*"]
+
+[tool.setuptools.package-data]
+"root_helper" = ["templates/*.md"]
+"root_helper.web" = ["static/*"]
