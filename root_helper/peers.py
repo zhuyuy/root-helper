@@ -10,6 +10,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .errors import HubError
 
+DEFAULT_PEER_TIMEOUT_SECONDS = 1200
+
 _VERDICT_RE = re.compile(
     r"(?:^|\n)\s*(?:\*\*|##\s*)?VERDICT(?:\*\*)?\s*[:：]\s*`?"
     r"(approved|changes_requested|discussion|question|blocked)"
@@ -371,7 +373,7 @@ def invoke_peer_cli(
     thread_id: int,
     session_id: Optional[str] = None,
     model: Optional[str] = None,
-    timeout_seconds: int = 300,
+    timeout_seconds: int = DEFAULT_PEER_TIMEOUT_SECONDS,
 ) -> Dict[str, Any]:
     norm_name, spec, acpx_target = resolve_peer_spec(peer_name, peers_config_path)
     cmd_tokens, resolved_exe = _resolve_command_tokens(spec.get("command", norm_name))
