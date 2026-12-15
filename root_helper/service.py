@@ -27,7 +27,7 @@ from .git_ops import (
     validate_public_branch_name,
     worktree_recently_active,
 )
-from .peers import build_consultation_prompt, inspect_peers, invoke_peer_cli
+from .peers import DEFAULT_PEER_TIMEOUT_SECONDS, build_consultation_prompt, inspect_peers, invoke_peer_cli
 
 TASK_STATUSES = ("ready", "active", "blocked", "review", "done", "cancelled", "archived")
 TASK_TYPES = ("code", "doc", "research", "ops", "personal")
@@ -1619,7 +1619,7 @@ class HubService:
         prompt_file: Optional[str] = None,
         thread_id: Optional[int] = None,
         model: Optional[str] = None,
-        timeout_seconds: int = 300,
+        timeout_seconds: int = DEFAULT_PEER_TIMEOUT_SECONDS,
     ) -> Dict[str, Any]:
         resolved_role = self._normalize_role(role, "review")
         detail = self.get_task(task_id)

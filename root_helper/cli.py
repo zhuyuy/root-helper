@@ -10,6 +10,7 @@ from . import __version__
 from . import capability_cli
 from .config import get_hub_paths
 from .migrate_legacy import migrate_legacy_root
+from .peers import DEFAULT_PEER_TIMEOUT_SECONDS
 from .service import (
     AGENT_ROLES,
     HubError,
@@ -212,7 +213,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp_con.add_argument("--prompt-file", help="Path to a markdown/text file to include.")
     sp_con.add_argument("--thread", type=int, help="Existing thread number for multi-turn session continuation.")
     sp_con.add_argument("--model", help="Optional model override flag passed to peer CLI.")
-    sp_con.add_argument("--timeout", type=int, default=300, help="Subprocess timeout in seconds (default 300).")
+    sp_con.add_argument(
+        "--timeout",
+        type=int,
+        default=DEFAULT_PEER_TIMEOUT_SECONDS,
+        help="Subprocess timeout in seconds (default %(default)s).",
+    )
 
     # heartbeat
     sp_hb = sub.add_parser("heartbeat", help="Extend an active task lease.")
