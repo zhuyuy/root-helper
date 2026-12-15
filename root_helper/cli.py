@@ -315,12 +315,13 @@ def build_parser() -> argparse.ArgumentParser:
     # serve
     sp_srv = sub.add_parser("serve", help="Start the local lightweight Web Kanban server.")
     sp_srv.add_argument("--host", default="127.0.0.1")
-    sp_srv.add_argument("--port", type=int, default=8787)
+    sp_srv.add_argument("--port", type=int, help="Listen port (default: choose a free port).")
     sp_srv.add_argument("--open", action="store_true", help="Open browser automatically.")
     mode = sp_srv.add_mutually_exclusive_group()
     mode.add_argument("--background", action="store_true", help="Start a background server.")
     mode.add_argument("--status", action="store_true", help="Check the background server.")
     mode.add_argument("--stop", action="store_true", help="Stop the background server.")
+    mode.add_argument("--background-worker", action="store_true", help=argparse.SUPPRESS)
 
     return p
 
@@ -332,12 +333,14 @@ def _dispatch(args: argparse.Namespace, svc: HubService) -> Any:
         return capability_cli.dispatch(args, svc.capabilities)
 
     if cmd in ("init", "sync", "doctor"):
-        from .workspace import doctor, sync_instructions
+        from .workspace import doctor, sync_dashboard_launcher, sync_instructions
 
         if cmd == "doctor":
             return doctor(svc.paths)
         result = svc.init_hub() if cmd == "init" else {}
         result["instructions"] = sync_instructions(svc.paths)
+        if launcher := sync_dashboard_launcher(svc.paths):
+            result["launcher"] = launcher.name
         return result
 
     if cmd == "self":
@@ -613,7 +616,8 @@ def _dispatch(args: argparse.Namespace, svc: HubService) -> Any:
             return manage_server(svc.paths, args)
         from .web.server import run_server
 
-        run_server(svc, host=args.host, port=args.port, open_browser=args.open)
+        run_server(svc, host=args.host, port=args.port or 0, open_browser=args.open,
+                   background=args.background_worker)
         return None
 
     raise HubError(f"Unknown command: {cmd}")

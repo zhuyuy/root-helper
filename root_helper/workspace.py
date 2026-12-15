@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
 import sys
 from contextlib import closing
@@ -67,6 +68,20 @@ def sync_instructions(paths: HubPaths):
     for name in updated:
         (paths.root / name).write_text(planned[name], encoding="utf-8", newline="\n")
     return {"updated": updated}
+
+
+def sync_dashboard_launcher(paths: HubPaths) -> Path | None:
+    if os.name != "nt":
+        return None
+    name = "Open Dashboard.cmd"
+    launcher = paths.root / name
+    template = (Path(__file__).parent / "templates" / name).read_text(encoding="ascii")
+    try:
+        with launcher.open("xb") as output:
+            output.write(template.replace("\n", "\r\n").encode("ascii"))
+    except FileExistsError:
+        pass
+    return launcher
 
 
 def doctor(paths: HubPaths):

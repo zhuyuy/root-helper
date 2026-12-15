@@ -99,12 +99,12 @@
   root-helper tick
   ```
   单次执行自动完成：回收超时且代码树与黑板目录均无近期活动的 `active` 任务回 `ready`；检测 `review` 任务的远端 MR/PR 状态，若已合并则记录 `mr_merged_at`、归档为 `done` 并清理隔离 worktree（保留 `.local/tasks/<TASK-ID>/` 轻量黑板档案供回溯）。计划任务可运行 `root-helper tick --log`。
-- **实时可视化 Web 看板（`root-helper serve`）**：
+- **实时可视化 Web 看板（`root-helper serve`）**：Windows 可双击根目录的 `Open Dashboard.cmd` 启动或打开已有后台看板。默认由系统分配可用高位端口。
   ```powershell
   # 前台启动
-  root-helper serve --port 8787 --open
+  root-helper serve --open
   # 或后台无黑框静默常驻（支持 --status / --stop / --open）
-  root-helper serve --background --port 8787 --open
+  root-helper serve --background --open
   ```
   内置置顶「正在执行焦点台」、防误触一键复制 `TASK-ID` / 接手指令 / 审阅指令、3 秒实时自动同步、抽屉内黑板产物在线预览、移交写锁（Handoff）、项目管理与周期指标面板。
 - **日 / 周 / 月 / 季 / 年报告指标协议（供 Agent 生成报告）**：
@@ -120,5 +120,5 @@
 ## 4. 工作空间维护
 
 - `root-helper doctor` 只读检查目录、运行环境、数据库与协作规范。
-- `root-helper sync` 同步本文件的标准区。个人规范写在标准区之外。`CLAUDE.md` 只引用本文件。
+- `root-helper sync` 同步本文件的标准区并补齐 Windows 看板入口。个人规范写在标准区之外。`CLAUDE.md` 只引用本文件。
 - `root-helper self update` 从已登记的 root-helper 项目获取目标分支，备份、安装并迁移当前工作空间，按原状态恢复后台看板。仅在用户要求升级时执行。
