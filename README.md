@@ -28,9 +28,9 @@ root-helper serve --background --open
 
 | 命令 | 功能 |
 |---|---|
-| `root-helper init` | 初始化目录、创建或迁移数据库，同步协作规范 |
+| `root-helper init` | 初始化目录、创建或迁移数据库，同步协作规范并生成 Windows 看板入口 |
 | `root-helper doctor` | 只读检查目录、解释器、数据库完整性和版本、规范是否同步。发现问题时返回非零退出码 |
-| `root-helper sync` | 仅同步协作规范。能力分发仍使用 `root-helper capability sync` |
+| `root-helper sync` | 同步协作规范，并为已有 Windows 工作空间补齐看板入口。能力分发仍使用 `root-helper capability sync` |
 | `root-helper self update` | 拉取已登记的 root-helper 仓库的远端目标分支，构建并安装 wheel |
 | `root-helper self update --wheel <文件路径>` | 直接安装本地 wheel，适用于离线环境或未登记源码仓库的工作空间 |
 
@@ -208,7 +208,9 @@ root-helper serve --stop
 root-helper tick --log
 ```
 
-看板默认监听本机回环地址的 8787 端口。前台启动用 `root-helper serve`。可将虚拟环境中的 `root-helper --home <工作空间> tick --log` 配置为系统计划任务，运行结果保存在 `.local/tick-last.json`。Windows 静默运行可选虚拟环境的 `pythonw.exe -I -m root_helper --home <工作空间> tick --log`。
+Windows 用户可以双击工作空间根目录的 `Open Dashboard.cmd`。它会在后台启动看板并打开默认浏览器。再次双击会打开同一个后台看板。已有工作空间安装新版后可运行 `root-helper sync` 补齐入口。
+
+看板默认监听在本机回环地址。启动时由系统分配一个可用的高位端口，也可以用 `--port <端口>` 指定。前台启动用 `root-helper serve`。可将虚拟环境中的 `root-helper --home <工作空间> tick --log` 配置为系统计划任务，运行结果保存在 `.local/tick-last.json`。Windows 静默运行可选虚拟环境的 `pythonw.exe -I -m root_helper --home <工作空间> tick --log`。
 
 ## 开发
 

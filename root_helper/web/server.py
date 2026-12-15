@@ -15,7 +15,7 @@ from ..service import HubError, HubService
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
-def create_server(service: HubService, host: str = "127.0.0.1", port: int = 8787) -> ThreadingHTTPServer:
+def create_server(service: HubService, host: str = "127.0.0.1", port: int = 0) -> ThreadingHTTPServer:
     index_html_path = STATIC_DIR / "index.html"
 
     class HubRequestHandler(BaseHTTPRequestHandler):
@@ -397,16 +397,22 @@ def run_server(
     service: HubService,
     *,
     host: str = "127.0.0.1",
-    port: int = 8787,
+    port: int = 0,
     open_browser: bool = False,
+    background: bool = False,
 ) -> None:
     service.init_hub()
     server = create_server(service, host=host, port=port)
-    url = f"http://{host}:{port}"
-    print(f"root-helper Web Kanban running at {url} (DB: {service.paths.db_path})", flush=True)
-    if open_browser:
-        webbrowser.open(url)
     try:
+        port = server.server_port
+        url = f"http://{host}:{port}"
+        if background:
+            from ..background import record_server
+
+            record_server(service.paths, host, port)
+        print(f"root-helper Web Kanban running at {url} (DB: {service.paths.db_path})", flush=True)
+        if open_browser:
+            webbrowser.open(url)
         server.serve_forever()
     except KeyboardInterrupt:
         pass
