@@ -244,6 +244,13 @@ class RootHelperTests(unittest.TestCase):
                 html = resp.read().decode("utf-8")
                 self.assertEqual(resp.status, 200)
                 self.assertIn("root-helper", html)
+                self.assertNotIn("focus-console", html)
+                card = html.split("function renderCard(t)", 1)[1].split("</article>", 1)[0]
+                badges = card.split('<div class="badges">', 1)[1].split("</div>", 1)[0]
+                self.assertIn("t.project_key", badges)
+                self.assertIn("t.epic", badges)
+                self.assertNotIn("t.tags", badges)
+                self.assertNotIn("t.type", badges)
 
             # Create task via Web API
             req = urllib.request.Request(

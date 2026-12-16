@@ -60,3 +60,24 @@
 .pack-row button { border:0; background:none; padding:0; color:inherit; font:inherit; font-weight:650; cursor:pointer; }
 .pack-row button:disabled { cursor:default; }
 .pack-row .cap-type { margin-left:6px; color:var(--accent); background:var(--accent-soft); }
+.pack-row.is-open td { background:var(--accent-soft); }
+.pack-row.is-open button { color:var(--accent); }
+.pack-row.is-open .cap-type { background:var(--surface); }
+.pack-member td { background:#f8faff; }
+.pack-member td:nth-child(2) { position:relative; padding-left:39px; }
+.pack-member td:nth-child(2)::before,
+.pack-member td:nth-child(2)::after {
+  content:"";
+  position:absolute;
+  left:15px;
+  border-left:2px solid #b6cdf5;
+}
+.pack-member td:nth-child(2)::before {
+  top:-1px;
+  height:24px;
+  width:15px;
+  border-bottom:2px solid #b6cdf5;
+  border-bottom-left-radius:6px;
+}
+.pack-member:not(.pack-end) td:nth-child(2)::after { top:18px; bottom:-1px; }
+.pack-end td { border-bottom:2px solid #b6cdf5; }
