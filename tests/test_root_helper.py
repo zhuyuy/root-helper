@@ -548,6 +548,80 @@ class RootHelperTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_progressive_instructions_guides_sync_and_doctor(self) -> None:
+        import io
+        import re
+        from contextlib import redirect_stderr, redirect_stdout
+
+        from root_helper.cli import main
+
+        ws = self.tmp_root / "progressive-ws"
+
+        def run_cli(*args: str, expected_code: int = 0) -> dict:
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                code = main(["--home", str(ws), *args])
+            self.assertEqual(code, expected_code, err.getvalue() or out.getvalue())
+            return json.loads((out if expected_code == 0 or out.getvalue() else err).getvalue())
+
+        init_res = run_cli("init")
+        expected_guides = [
+            ".local/guides/capabilities.md",
+            ".local/guides/collab.md",
+            ".local/guides/ops.md",
+            ".local/guides/reporting.md",
+        ]
+        for rel in ("AGENTS.md", "CLAUDE.md", *expected_guides):
+            self.assertIn(rel, init_res["instructions"]["updated"])
+            self.assertTrue((ws / rel).is_file(), f"Missing {rel}")
+
+        agents_text = (ws / "AGENTS.md").read_text(encoding="utf-8")
+        managed_block = agents_text.split("<!-- root-helper:begin -->\n", 1)[1].split(
+            "\n<!-- root-helper:end -->", 1
+        )[0]
+        # Managed AGENTS.md block stays compact and points cleanly to every guide.
+        self.assertLessEqual(len(managed_block.splitlines()), 70)
+        self.assertNotIn("backup.jsonl", managed_block)
+        self.assertNotIn("peers.json", managed_block)
+        linked_guides = sorted(set(re.findall(r"\(\.local/guides/[a-z0-9_-]+\.md\)", managed_block)))
+        self.assertEqual(linked_guides, [f"({g})" for g in expected_guides])
+
+        # Low-frequency details live in the managed on-demand guides.
+        self.assertIn("peers.json", (ws / ".local/guides/collab.md").read_text(encoding="utf-8"))
+        self.assertIn("pack:", (ws / ".local/guides/capabilities.md").read_text(encoding="utf-8"))
+        self.assertIn("v_task_metrics", (ws / ".local/guides/reporting.md").read_text(encoding="utf-8"))
+        self.assertIn("backup.jsonl", (ws / ".local/guides/ops.md").read_text(encoding="utf-8"))
+        self.assertIn("job register", (ws / ".local/guides/ops.md").read_text(encoding="utf-8"))
+
+        health_ok = run_cli("doctor")
+        self.assertTrue(health_ok["ok"], health_ok["issues"])
+        self.assertEqual(run_cli("sync")["instructions"]["updated"], [])
+
+        # Simulate upgrading an older verbose AGENTS.md with personal rules + drifted guide.
+        personal_rule = "- 提交评审前自查分支与验证结果"
+        (ws / "AGENTS.md").write_text(
+            "<!-- root-helper:begin -->\n# 旧版冗长规范\n<!-- root-helper:end -->\n\n"
+            f"## 个人补充\n\n{personal_rule}\n",
+            encoding="utf-8",
+        )
+        (ws / ".local/guides/reporting.md").unlink()
+
+        drifted = run_cli("doctor", expected_code=1)
+        self.assertFalse(drifted["ok"])
+        self.assertTrue(any("AGENTS.md" in msg for msg in drifted["issues"]))
+        self.assertTrue(any(".local/guides/reporting.md" in msg for msg in drifted["issues"]))
+
+        synced = run_cli("sync")
+        self.assertEqual(
+            synced["instructions"]["updated"],
+            ["AGENTS.md", ".local/guides/reporting.md"],
+        )
+        refreshed_agents = (ws / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("中低频能力按需索引", refreshed_agents)
+        self.assertIn(personal_rule, refreshed_agents)
+        self.assertNotIn("旧版冗长规范", refreshed_agents)
+        self.assertTrue(run_cli("doctor")["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

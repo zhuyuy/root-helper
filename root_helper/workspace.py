@@ -17,11 +17,20 @@ BEGIN = "<!-- root-helper:begin -->"
 END = "<!-- root-helper:end -->"
 CLAUDE = "@AGENTS.md\n"
 PERSONAL = "## 个人补充\n\n<!-- 请在这里添加个人规范。同步时会保留标准区之外的内容。 -->\n"
+GUIDES_DIR = ".local/guides"
 
 
 def _read(path):
     # Preserve personal text on either side of the managed block, including line endings.
-    return path.read_bytes().decode("utf-8-sig") if path.exists() else ""
+    return path.read_bytes().decode("utf-8-sig") if path.is_file() else ""
+
+
+def _guides():
+    folder = Path(__file__).parent / "templates/guides"
+    return {
+        f"{GUIDES_DIR}/{path.name}": path.read_text(encoding="utf-8").rstrip() + "\n"
+        for path in sorted(folder.glob("*.md"))
+    }
 
 
 def _instructions(root):
@@ -29,12 +38,10 @@ def _instructions(root):
     managed = f"{BEGIN}\n{template}\n{END}"
     agents = _read(root / "AGENTS.md")
     claude = _read(root / "CLAUDE.md")
-    # Pre-managed workspaces used the same plain template in both files.
-    legacy = template.partition("\n## 4. 工作空间维护")[0].rstrip()
 
     def personal(text):
         text = text.replace("\r\n", "\n")
-        for standard in (managed, template, legacy):
+        for standard in (managed, template):
             if standard in text:
                 return text.replace(standard, "", 1).strip()
         return text.strip()
@@ -55,7 +62,15 @@ def _instructions(root):
             raise HubError("CLAUDE.md 中存在无法识别的标准区，请核对后重新同步。")
         if extra and extra not in result:
             result = result.rstrip() + f"\n\n### 原 CLAUDE.md 补充\n\n{extra}\n"
-    return {"AGENTS.md": result, "CLAUDE.md": claude if claude.replace("\r\n", "\n") == CLAUDE else CLAUDE}
+
+    files = {
+        "AGENTS.md": result,
+        "CLAUDE.md": claude if claude.replace("\r\n", "\n") == CLAUDE else CLAUDE,
+    }
+    for rel, text in _guides().items():
+        existing = _read(root / rel)
+        files[rel] = existing if existing and existing.replace("\r\n", "\n") == text else text
+    return files
 
 
 def sync_instructions(paths: HubPaths):
@@ -63,10 +78,19 @@ def sync_instructions(paths: HubPaths):
     updated = [name for name, content in planned.items() if _read(paths.root / name) != content]
     for name in updated:
         path = paths.root / name
-        if path.is_symlink() or (path.exists() and path.stat().st_nlink > 1):
+        for current in (path, *path.parents):
+            if current == paths.root:
+                break
+            if current.is_symlink():
+                raise HubError(f"{name} 是链接文件，请先将其改为独立文件。")
+        if path.exists() and not path.is_file():
+            raise HubError(f"{name} 不是普通文件，请处理后重新同步。")
+        if path.exists() and path.stat().st_nlink > 1:
             raise HubError(f"{name} 是链接文件，请先将其改为独立文件。")
     for name in updated:
-        (paths.root / name).write_text(planned[name], encoding="utf-8", newline="\n")
+        path = paths.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(planned[name], encoding="utf-8", newline="\n")
     return {"updated": updated}
 
 

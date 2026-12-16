@@ -22,21 +22,21 @@ root-helper serve --background --open
 
 在 macOS 或 Linux 上，可以用 `python3 -m pip wheel . --no-deps -w dist` 构建，再用虚拟环境中的 `bin/python -m pip install <wheel>` 安装。激活虚拟环境，进入工作空间后运行 `root-helper init`。
 
-命令按顺序使用 `--home <目录>`、`ROOT_HELPER_HOME`、`COORD_ROOT`、名为 `.runtime` 的虚拟环境所在的工作空间或当前目录定位工作空间。使用普通虚拟环境从其他目录运行时请显式选择工作空间。初始化会创建 `.local/hub.db`、`.local/tasks/` 和 `.worktrees/`，并生成协作规范。数据库、日志和附件留在工作空间。日常使用无需保留开发仓库。
+命令按顺序使用 `--home <目录>`、`ROOT_HELPER_HOME`、`COORD_ROOT`、名为 `.runtime` 的虚拟环境所在的工作空间或当前目录定位工作空间。使用普通虚拟环境从其他目录运行时请显式选择工作空间。初始化会创建 `.local/hub.db`、`.local/tasks/`、`.local/guides/` 和 `.worktrees/`，并生成协作规范与按需专题手册。数据库、日志和附件留在工作空间。日常使用无需保留开发仓库。
 
 ## 工作空间维护
 
 | 命令 | 功能 |
 |---|---|
-| `root-helper init` | 初始化目录、创建或迁移数据库，同步协作规范并生成 Windows 看板入口 |
-| `root-helper doctor` | 只读检查目录、解释器、数据库完整性和版本、规范是否同步。发现问题时返回非零退出码 |
-| `root-helper sync` | 同步协作规范，并为已有 Windows 工作空间补齐看板入口。能力分发仍使用 `root-helper capability sync` |
+| `root-helper init` | 初始化目录、创建或迁移数据库，同步协作规范与按需专题手册并生成 Windows 看板入口 |
+| `root-helper doctor` | 只读检查目录、解释器、数据库完整性和版本、规范与专题手册是否同步。发现问题时返回非零退出码 |
+| `root-helper sync` | 同步协作规范与 `.local/guides/*.md` 专题手册，并为已有 Windows 工作空间补齐看板入口。能力分发仍使用 `root-helper capability sync` |
 | `root-helper self update` | 拉取已登记的 root-helper 仓库的远端目标分支，构建并安装 wheel |
 | `root-helper self update --wheel <文件路径>` | 直接安装本地 wheel，适用于离线环境或未登记源码仓库的工作空间 |
 
-### 只维护 AGENTS.md
+### AGENTS.md 与按需专题手册
 
-`AGENTS.md` 中 `<!-- root-helper:begin -->` 和 `<!-- root-helper:end -->` 之间的标准规范由安装包内的 `templates/workspace.md` 提供。把个人规则写在标记外的「个人补充」区，更新时会保留。按 [Claude Code 的导入方式](https://code.claude.com/docs/en/memory#share-one-file-with-other-coding-tools)，`CLAUDE.md` 只写一行 `@AGENTS.md`。
+`AGENTS.md` 中 `<!-- root-helper:begin -->` 和 `<!-- root-helper:end -->` 之间的标准规范由安装包内的 `templates/workspace.md` 提供，仅常驻五条红线、日常单任务高频闭环和按需索引表；多 Agent 接力与跨 CLI 咨询、能力库治理、周期报告与工作空间运维等中低频说明同步至 `.local/guides/*.md`，由 Agent 命中对应场景时按需读取。把个人规则写在标记外的「个人补充」区，更新时会保留。按 [Claude Code 的导入方式](https://code.claude.com/docs/en/memory#share-one-file-with-other-coding-tools)，`CLAUDE.md` 只写一行 `@AGENTS.md`。
 
 首次同步会将旧模板切换成带标记的标准区，并把两份文件中的额外内容集中到 `AGENTS.md`。无法识别的旧文本会作为个人补充保留。如果曾经直接改写旧模板正文，首次同步后请核对个人区是否含有重复的旧规则。
 
@@ -44,7 +44,7 @@ root-helper serve --background --open
 
 请在工作空间自己的 `.runtime` 中使用安装版命令。Git 升级需要登记键名为 `root-helper` 的项目，并设置正确的 `origin` 和目标分支。升级使用远端提交的快照，本地检出分支与未提交的文件保持原状。源码构建需要 Git 和可用的 Python 构建依赖。
 
-升级前暂停正在写入工作空间的其他任务。工具会先准备新包，再停止本工作空间跟踪的后台看板。它把 SQLite 在线备份、任务黑板、长期任务附件、能力库、协作规范、Peer 配置和旧程序包存入 `.local/backups/self-update-<时间>/`，随后切换程序包，执行新版本的 `init` 和 `doctor`。原来运行的后台看板会在原端口重启。前台看板需要自行停止。输出包含备份位置和检查结果，Git 升级还会显示提交号。
+升级前暂停正在写入工作空间的其他任务。工具会先准备新包，再停止本工作空间跟踪的后台看板。它把 SQLite 在线备份、任务黑板、长期任务附件、能力库、专题手册、协作规范、Peer 配置和旧程序包存入 `.local/backups/self-update-<时间>/`，随后切换程序包，执行新版本的 `init` 和 `doctor`。原来运行的后台看板会在原端口重启。前台看板需要自行停止。输出包含备份位置和检查结果，Git 升级还会显示提交号。
 
 ## 登记项目
 
