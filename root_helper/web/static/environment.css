@@ -1,0 +1,18 @@
+#view-environment .panel-box { margin-bottom: 16px; min-width: 0; }
+#view-environment .env-filters { display: flex; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+#view-environment label { display: grid; gap: 5px; min-width: 0; font-size: 13px; color: var(--muted); }
+#view-environment :is(select, input) { padding: 8px 10px; border: 1px solid var(--border-strong);
+  border-radius: 7px; color: var(--fg); background: var(--surface); min-width: 0; max-width: 100%; }
+#view-environment td { overflow-wrap: anywhere; }
+#view-environment td:first-child { font-weight: 500; }
+#view-environment :is(.env-scroll, #env-changes) { max-height: 390px; overflow: auto; }
+#view-environment th { position: sticky; top: 0; }
+#view-environment :is(.env-scroll, #env-changes) td:last-child { font-family: var(--mono); }
+#view-environment .kpi-value { font-size: 20px; overflow-wrap: anywhere; }
+#env-message:not(:empty) { margin-bottom: 16px; background: var(--warn-soft); color: var(--warn);
+  padding: 12px 16px; border-radius: var(--radius); overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  #env-changes table { min-width: 560px; }
+  #view-environment .env-filters label { width: 100%; }
+  #view-environment .grid-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
