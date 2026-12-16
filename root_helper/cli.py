@@ -56,8 +56,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
     capability_cli.add_commands(sub)
 
-    sub.add_parser("init", help="Initialize workspace data, directories and instructions.")
-    sub.add_parser("sync", help="Refresh AGENTS.md and the CLAUDE.md reference.")
+    sub.add_parser("init", help="Initialize workspace data, directories, instructions and local guides.")
+    sub.add_parser("sync", help="Refresh AGENTS.md, CLAUDE.md and local guides.")
     sub.add_parser("doctor", help="Check workspace health without applying changes.")
     maintenance = sub.add_parser("self", help="Maintain the workspace installation.")
     update = maintenance.add_subparsers(dest="action", required=True).add_parser(
