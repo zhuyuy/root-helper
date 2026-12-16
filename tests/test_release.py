@@ -11,6 +11,7 @@ from root_helper import background, environment_collect as probes, releases, upd
 from root_helper.cli import build_parser
 from root_helper.config import get_hub_paths
 from root_helper.errors import HubError
+from root_helper.web.server import create_server
 from root_helper.workspace import sync_dashboard_launcher
 
 
@@ -81,6 +82,12 @@ class ReleaseTests(unittest.TestCase):
         launcher.write_bytes(b"custom")
         sync_dashboard_launcher(paths, requested=True)
         self.assertEqual(launcher.read_bytes(), b"custom")
+
+    def test_dashboard_bind_never_blocks_on_reverse_dns(self):
+        with patch("socket.getfqdn", side_effect=AssertionError("unexpected DNS lookup")):
+            with create_server(Mock()) as server:
+                self.assertEqual(server.server_name, "127.0.0.1")
+                self.assertGreater(server.server_port, 0)
 
     def test_open_existing_environment_view(self):
         args = build_parser().parse_args(["serve", "--background", "--open", "--view", "environment"])

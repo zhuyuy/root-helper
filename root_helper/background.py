@@ -153,7 +153,7 @@ def _start_or_stop(paths: HubPaths, args: argparse.Namespace) -> Dict[str, Any]:
 
     previous = state
     proc = subprocess.Popen(cmd, **popen_kwargs)
-    for _ in range(25):
+    for _ in range(80):  # Allow cold starts on busy hosts; exit on the first healthy response.
         time.sleep(0.15)
         state = _read_server(paths)
         if state and state != previous:

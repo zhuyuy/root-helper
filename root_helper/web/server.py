@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import socketserver
 import urllib.parse
 import webbrowser
 from http import HTTPStatus
@@ -14,6 +15,14 @@ from ..environment import Environment
 from ..service import HubError, HubService
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+class DashboardServer(ThreadingHTTPServer):
+    def server_bind(self):
+        # HTTPServer resolves the host with getfqdn() before serving. A stalled
+        # reverse lookup on macOS can exhaust the background startup deadline.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 def create_server(service: HubService, host: str = "127.0.0.1", port: int = 0) -> ThreadingHTTPServer:
@@ -398,7 +407,7 @@ def create_server(service: HubService, host: str = "127.0.0.1", port: int = 0) -
 
             self._handle_safe(_run)
 
-    return ThreadingHTTPServer((host, port), HubRequestHandler)
+    return DashboardServer((host, port), HubRequestHandler)
 
 
 def run_server(
