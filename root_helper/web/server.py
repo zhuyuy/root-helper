@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import socketserver
 import urllib.parse
 import webbrowser
 from http import HTTPStatus
@@ -14,6 +15,14 @@ from ..environment import Environment
 from ..service import HubError, HubService
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+class DashboardServer(ThreadingHTTPServer):
+    def server_bind(self):
+        # HTTPServer resolves the host with getfqdn() before serving. A stalled
+        # reverse lookup on macOS can exhaust the background startup deadline.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 def create_server(service: HubService, host: str = "127.0.0.1", port: int = 0) -> ThreadingHTTPServer:
@@ -398,7 +407,7 @@ def create_server(service: HubService, host: str = "127.0.0.1", port: int = 0) -
 
             self._handle_safe(_run)
 
-    return ThreadingHTTPServer((host, port), HubRequestHandler)
+    return DashboardServer((host, port), HubRequestHandler)
 
 
 def run_server(
@@ -408,6 +417,7 @@ def run_server(
     port: int = 0,
     open_browser: bool = False,
     background: bool = False,
+    view: Optional[str] = None,
 ) -> None:
     service.init_hub()
     server = create_server(service, host=host, port=port)
@@ -420,7 +430,7 @@ def run_server(
             record_server(service.paths, host, port)
         print(f"root-helper Web Kanban running at {url} (DB: {service.paths.db_path})", flush=True)
         if open_browser:
-            webbrowser.open(url)
+            webbrowser.open(url + (f"/#{view}" if view else ""))
         server.serve_forever()
     except KeyboardInterrupt:
         pass

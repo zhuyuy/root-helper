@@ -156,7 +156,7 @@ class EnvironmentTest(unittest.TestCase):
 
     def test_generic_and_macos_probes(self):
         with patch.object(probes.shutil, "which", return_value=None), \
-                patch.object(probes.platform, "system", return_value="Linux"):
+                patch.object(probes.platform, "system", return_value="ExampleOS"):
             self.assertEqual(probes.collect()["sections"], {"tools": {}})
         with patch.object(probes.subprocess, "run", side_effect=subprocess.TimeoutExpired("test", 1)):
             warnings = []

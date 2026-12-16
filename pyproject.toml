@@ -20,5 +20,5 @@ version = {attr = "root_helper.__version__"}
 include = ["root_helper*"]
 
 [tool.setuptools.package-data]
-"root_helper" = ["templates/*.md", "templates/guides/*.md", "templates/*.cmd"]
+"root_helper" = ["templates/*.md", "templates/guides/*.md", "templates/*.cmd", "templates/*.sh"]
 "root_helper.web" = ["static/*"]

@@ -4,6 +4,7 @@ window.loadEnvironment = (() => {
   const byId = name => document.getElementById("env-" + name);
   const labels = { tools: "工具版本", applications: "应用", configs: "配置摘要", extensions: "VS Code 扩展",
     formulae: "Homebrew 软件包", casks: "Homebrew Cask", broken_links: "失效链接", pythons: "Python 运行时", nvm: "nvm 版本目录",
+    distribution: "系统发行版", "dpkg-query": "Debian 软件包", rpm: "RPM 软件包", pacman: "Pacman 软件包",
     jdks: "Java 运行时", system: "系统" };
   const label = key => Object.hasOwn(labels, key) ? labels[key] : key;
   const option = (value, text) => new Option(text, value);

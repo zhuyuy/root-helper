@@ -4,23 +4,38 @@
 
 ## 安装和初始化
 
-在开发仓库构建 wheel，然后将它安装到独立工作空间的虚拟环境。下面是 PowerShell 示例。
+从 [GitHub Releases](https://github.com/zhuyuy/root-helper/releases/latest) 下载最新版 `root_helper-<版本>-py3-none-any.whl` 和 `SHA256SUMS` 到同一空目录。三种系统使用同一个 wheel，无需克隆源码。请先对照摘要，再从下载目录执行安装命令。下面使用 uv 管理独立工作空间的 Python 环境。
 
-```powershell
-$hub = Join-Path $HOME "my-hub"
-python -m pip wheel . --no-deps --wheel-dir dist
-$wheel = Get-ChildItem dist/root_helper-*.whl | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-python -m venv "$hub/.runtime"
-& "$hub/.runtime/Scripts/python.exe" -m pip install $wheel.FullName
-Set-Location $hub
-$env:Path = "$hub/.runtime/Scripts;$env:Path"
-$env:ROOT_HELPER_HOME = $hub
-root-helper --version
+### macOS 和 Linux
+
+```sh
+shasum -a 256 -c SHA256SUMS  # 也可用 sha256sum -c SHA256SUMS
+hub="$HOME/my-hub"
+uv venv --python 3.13 --seed "$hub/.runtime"
+uv pip install --python "$hub/.runtime/bin/python" --no-index --no-deps ./root_helper-*.whl
+cd "$hub"
+. .runtime/bin/activate
 root-helper init
+root-helper doctor
 root-helper serve --background --open
 ```
 
-在 macOS 或 Linux 上，可以用 `python3 -m pip wheel . --no-deps -w dist` 构建，再用虚拟环境中的 `bin/python -m pip install <wheel>` 安装。激活虚拟环境，进入工作空间后运行 `root-helper init`。
+### Windows PowerShell
+
+```powershell
+$wheel = Get-Item .\root_helper-*.whl
+if ((Get-FileHash $wheel.FullName -Algorithm SHA256).Hash -ne ((Get-Content .\SHA256SUMS -Raw) -split '\s+')[0]) { throw "SHA-256 mismatch" }
+$hub = Join-Path $HOME "my-hub"
+uv venv --python 3.13 --seed "$hub/.runtime"
+uv pip install --python "$hub/.runtime/Scripts/python.exe" --no-index --no-deps $wheel.FullName
+Set-Location $hub
+$env:Path = "$hub/.runtime/Scripts;$env:Path"
+root-helper init
+root-helper doctor
+root-helper serve --background --open
+```
+
+也可以使用已安装的 Python 3.10+ 运行 `python -m venv <工作空间>/.runtime`，然后用该环境的 `python -m pip install --no-index --no-deps <wheel路径>` 安装。若已有工作空间，请直接按下方升级步骤操作。
 
 命令按顺序使用 `--home <目录>`、`ROOT_HELPER_HOME`、`COORD_ROOT`、名为 `.runtime` 的虚拟环境所在的工作空间或当前目录定位工作空间。使用普通虚拟环境从其他目录运行时请显式选择工作空间。初始化会创建 `.local/hub.db`、`.local/tasks/`、`.local/guides/` 和 `.worktrees/`，并生成协作规范与按需专题手册。数据库、日志和附件留在工作空间。日常使用无需保留开发仓库。
 
@@ -31,7 +46,9 @@ root-helper serve --background --open
 | `root-helper init` | 初始化目录、创建或迁移数据库，同步协作规范与按需专题手册并生成 Windows 看板入口 |
 | `root-helper doctor` | 只读检查目录、解释器、数据库完整性和版本、规范与专题手册是否同步。发现问题时返回非零退出码 |
 | `root-helper sync` | 同步协作规范与 `.local/guides/*.md` 专题手册，并为已有 Windows 工作空间补齐看板入口。能力分发仍使用 `root-helper capability sync` |
-| `root-helper self update` | 拉取已登记的 root-helper 仓库的远端目标分支，构建并安装 wheel |
+| `root-helper self check` | 查询 GitHub 最新稳定版、当前版本及校验值，不下载软件包 |
+| `root-helper self update` | 下载并校验最新稳定版 wheel，有新版本时备份并升级 |
+| `root-helper self update --git` | 显式从登记的源码仓库构建目标分支的 wheel |
 | `root-helper self update --wheel <文件路径>` | 直接安装本地 wheel，适用于离线环境或未登记源码仓库的工作空间 |
 
 ### AGENTS.md 与按需专题手册
@@ -42,7 +59,9 @@ root-helper serve --background --open
 
 ### 升级当前工作空间
 
-请在工作空间自己的 `.runtime` 中使用安装版命令。Git 升级需要登记键名为 `root-helper` 的项目，并设置正确的 `origin` 和目标分支。升级使用远端提交的快照，本地检出分支与未提交的文件保持原状。源码构建需要 Git 和可用的 Python 构建依赖。
+请在工作空间自己的 `.runtime` 中使用安装版命令。从 1.3.0 及更早的支持本地 wheel 的版本迁移时，先从 Releases 下载并核对安装包，运行一次 `root-helper self update --wheel <wheel路径>`。此后运行 `root-helper self check` 查询，`root-helper self update` 默认使用 GitHub 正式发布版。需要环境内的 pip 或 PATH 中的 uv；无需 GitHub 登录。只接受与稳定标签一致的通用 wheel，并核对 GitHub 资源大小及 SHA-256。网络或校验失败时停止更新，当前版本相同或更高时跳过。离线包由使用者自行核验来源。
+
+仅 `--git` 升级需要登记键名为 `root-helper` 的项目，并设置正确的 `origin` 和目标分支。升级使用远端提交的快照，本地检出分支与未提交的文件保持原状。源码构建需要 Git 和可用的 Python 构建依赖。
 
 升级前暂停正在写入工作空间的其他任务。工具会先准备新包，再停止本工作空间跟踪的后台看板。它把 SQLite 在线备份、任务黑板、长期任务附件、能力库、本机环境档案、专题手册、协作规范、Peer 配置和旧程序包存入 `.local/backups/self-update-<时间>/`，随后切换程序包，执行新版本的 `init` 和 `doctor`。原来运行的后台看板会在原端口重启。前台看板需要自行停止。输出包含备份位置和检查结果，Git 升级还会显示提交号。
 
@@ -89,7 +108,7 @@ root-helper metrics --period weekly --date YYYY-MM-DD
 
 ## 本机开发环境
 
-在已初始化的工作空间运行 `root-helper env collect` 建立快照。如果已有旧档案，先执行 `root-helper env import ./dev-environment`。通过看板「开发环境」浏览清单、对比快照和查看决策。采集使用当前 PATH 的工具版本，macOS 另有应用、Homebrew、JDK、扩展、配置摘要和失效链接检查。
+在已初始化的工作空间运行 `root-helper env collect` 建立快照。如果已有旧档案，先执行 `root-helper env import ./dev-environment`。通过看板「开发环境」浏览清单、对比快照和查看决策。采集使用当前 PATH 的工具版本，三平台均采集配置摘要、VS Code 扩展和运行时信息。macOS 支持应用及 Homebrew，Linux 支持发行版与 dpkg、RPM、Pacman，Windows 支持注册表应用和 Python。
 
 ```sh
 root-helper env history
@@ -224,9 +243,15 @@ root-helper serve --stop
 root-helper tick --log
 ```
 
-Windows 用户可以双击工作空间根目录的 `Open Dashboard.cmd`。它会在后台启动看板并打开默认浏览器。再次双击会打开同一个后台看板。已有工作空间安装新版后可运行 `root-helper sync` 补齐入口。
+运行 `root-helper serve --background --open --view environment` 可直达开发环境页，刷新保留选中的页面。macOS 和 Linux 可按需执行 `root-helper sync --launcher` 生成 `Open Dashboard.command` 或 `Open Dashboard.sh`，已有入口会保留。Windows 用户可以双击工作空间根目录的 `Open Dashboard.cmd`。它会在后台启动看板并打开默认浏览器。再次双击会打开同一个后台看板。已有工作空间安装新版后可运行 `root-helper sync` 补齐入口。
 
 看板默认监听在本机回环地址。启动时由系统分配一个可用的高位端口，也可以用 `--port <端口>` 指定。前台启动用 `root-helper serve`。可将虚拟环境中的 `root-helper --home <工作空间> tick --log` 配置为系统计划任务，运行结果保存在 `.local/tick-last.json`。Windows 静默运行可选虚拟环境的 `pythonw.exe -I -m root_helper --home <工作空间> tick --log`。
+
+## 发布与验证
+
+[GitHub Actions 工作流](.github/workflows/release.yml) 在 PR、master 和版本标签上构建一次通用 wheel，并在 Windows、macOS 和 Linux 安装同一份构建产物。验证包含单元测试、独立环境初始化、环境采集、看板启停、备份和原端口升级。Linux 还覆盖最低支持版本 Python 3.10 和 Python 3.14。
+
+发布时更新 `root_helper/__init__.py` 中的版本，合并并验证后向通过验证的提交推送对应的 `vX.Y.Z` 标签。仅版本匹配且所有平台验证通过的标签会将 wheel 与 `SHA256SUMS` 发布到 GitHub Releases。仅发布作业具有写权限。
 
 ## 开发
 

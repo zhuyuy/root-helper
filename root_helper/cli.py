@@ -58,13 +58,16 @@ def build_parser() -> argparse.ArgumentParser:
     environment.add_commands(sub)
 
     sub.add_parser("init", help="Initialize workspace data, directories, instructions and local guides.")
-    sub.add_parser("sync", help="Refresh AGENTS.md, CLAUDE.md and local guides.")
+    sync = sub.add_parser("sync", help="Refresh AGENTS.md, CLAUDE.md and local guides.")
+    sync.add_argument("--launcher", action="store_true", help="Also create a desktop dashboard launcher.")
     sub.add_parser("doctor", help="Check workspace health without applying changes.")
     maintenance = sub.add_parser("self", help="Maintain the workspace installation.")
-    update = maintenance.add_subparsers(dest="action", required=True).add_parser(
-        "update", help="Back up and upgrade from the registered root-helper project or a local wheel."
-    )
-    update.add_argument("--wheel", type=Path, help="Install this local root-helper wheel instead of fetching Git.")
+    actions = maintenance.add_subparsers(dest="action", required=True)
+    actions.add_parser("check", help="Check the latest stable GitHub Release without installing it.")
+    update = actions.add_parser("update", help="Back up and upgrade from the latest GitHub Release.")
+    source = update.add_mutually_exclusive_group()
+    source.add_argument("--wheel", type=Path, help="Install an explicitly trusted local wheel.")
+    source.add_argument("--git", action="store_true", help="Build from the registered source repository.")
 
     jobs = sub.add_parser("job", help="Register and transfer long-running jobs.")
     job_sub = jobs.add_subparsers(dest="action", required=True)
@@ -324,6 +327,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp_srv.add_argument("--host", default="127.0.0.1")
     sp_srv.add_argument("--port", type=int, help="Listen port (default: choose a free port).")
     sp_srv.add_argument("--open", action="store_true", help="Open browser automatically.")
+    sp_srv.add_argument("--view", choices=("kanban", "metrics", "projects", "capabilities", "environment"),
+                        help="Open this dashboard tab with --open.")
     mode = sp_srv.add_mutually_exclusive_group()
     mode.add_argument("--background", action="store_true", help="Start a background server.")
     mode.add_argument("--status", action="store_true", help="Check the background server.")
@@ -349,14 +354,18 @@ def _dispatch(args: argparse.Namespace, svc: HubService) -> Any:
             return doctor(svc.paths)
         result = svc.init_hub() if cmd == "init" else {}
         result["instructions"] = sync_instructions(svc.paths)
-        if launcher := sync_dashboard_launcher(svc.paths):
+        if launcher := sync_dashboard_launcher(svc.paths, requested=getattr(args, "launcher", False)):
             result["launcher"] = launcher.name
         return result
 
     if cmd == "self":
         from .update import update_workspace
 
-        return update_workspace(svc, args.wheel)
+        if args.action == "check":
+            from .releases import check_release
+
+            return check_release()
+        return update_workspace(svc, args.wheel, from_git=args.git)
 
     if cmd == "project":
         if args.project_cmd == "list":
@@ -620,6 +629,8 @@ def _dispatch(args: argparse.Namespace, svc: HubService) -> Any:
         )
 
     if cmd == "serve":
+        if args.view and (not args.open or args.status or args.stop):
+            raise HubError("--view 请搭配 serve --open 使用。")
         if args.background or args.status or args.stop:
             from .background import manage_server
 
@@ -627,7 +638,7 @@ def _dispatch(args: argparse.Namespace, svc: HubService) -> Any:
         from .web.server import run_server
 
         run_server(svc, host=args.host, port=args.port or 0, open_browser=args.open,
-                   background=args.background_worker)
+                   background=args.background_worker, view=args.view)
         return None
 
     raise HubError(f"Unknown command: {cmd}")

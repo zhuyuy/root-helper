@@ -15,6 +15,7 @@ root-helper project remove my-app [--hard]
 ```powershell
 # 启动或管理本地可视化看板（Windows 也可直接双击根目录 Open Dashboard.cmd）
 root-helper serve --open
+root-helper serve --background --open --view environment
 root-helper serve --background --open
 root-helper serve --status
 root-helper serve --stop
@@ -73,4 +74,6 @@ root-helper import backup.jsonl [--skip-projects] [--replace]
 
 - `root-helper doctor`：只读检查目录、`.runtime` 解释器、数据库完整性与 Schema 版本、`AGENTS.md` / `CLAUDE.md` / `.local/guides/*.md` 是否同步；发现异常返回非零退出码。
 - `root-helper sync`：同步 `AGENTS.md` 标准区、`CLAUDE.md` 引用、`.local/guides/*.md` 专题手册，并在 Windows 下补齐 `Open Dashboard.cmd`（保留 `AGENTS.md` 标准区标记之外的个人补充内容）。
-- `root-helper self update [--wheel <本地wheel路径>]`：**仅在用户明确要求升级时执行**，且须通过当前工作空间 `.runtime` 内已安装的 `root-helper` 运行。升级前自动暂停受管后台看板并将数据库、黑板、Job 附件、能力库、Peer 配置、规范与旧包备份至 `.local/backups/self-update-<时间>/`，随后切换新包、执行 `init` 与 `doctor`，并在原端口恢复后台看板。
+- macOS 和 Linux 可用 `root-helper sync --launcher` 生成可执行的 `Open Dashboard.command` 或 `Open Dashboard.sh`。
+- `root-helper self check` 只查询最新稳定版。默认更新下载 GitHub Releases 的通用 wheel，校验大小和 SHA-256。无新版本时跳过。离线包需自行核验，源码构建需显式使用 `--git`。
+- `root-helper self update [--git | --wheel <本地wheel路径>]`：**仅在用户明确要求升级时执行**，且须通过当前工作空间 `.runtime` 内已安装的 `root-helper` 运行。升级前自动暂停受管后台看板并将数据库、黑板、Job 附件、能力库、环境档案、Peer 配置、规范与旧包备份至 `.local/backups/self-update-<时间>/`，随后切换新包、执行 `init` 与 `doctor`，并在原端口恢复后台看板。

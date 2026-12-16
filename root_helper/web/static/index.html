@@ -1883,6 +1883,7 @@
         document.querySelectorAll(".view-panel").forEach(p => p.classList.remove("active"));
         btn.classList.add("active");
         const v = btn.dataset.view;
+        if (location.hash !== "#" + v) history.replaceState(null, "", "#" + v);
         document.getElementById(`view-${v}`).classList.add("active");
         if (v === "metrics") await loadMetrics();
         if (v === "projects") await loadProjects();
@@ -2158,6 +2159,15 @@
         loadTasks().catch(() => {});
       }
     });
+
+    // The capability and environment controllers are deferred scripts.
+    function openLinkedView() {
+      const view = location.hash.slice(1) || "kanban";
+      const tab = Array.from(document.querySelectorAll(".nav-tab")).find(b => b.dataset.view === view);
+      if (tab && !tab.classList.contains("active")) tab.click();
+    }
+    document.addEventListener("DOMContentLoaded", openLinkedView);
+    window.addEventListener("hashchange", openLinkedView);
 
     // Boot
     (async () => {
