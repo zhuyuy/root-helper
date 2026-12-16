@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, List, Optional
 
 from . import __version__
-from . import capability_cli
+from . import capability_cli, environment
 from .config import get_hub_paths
 from .migrate_legacy import migrate_legacy_root
 from .peers import DEFAULT_PEER_TIMEOUT_SECONDS
@@ -55,6 +55,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = p.add_subparsers(dest="cmd", required=True)
     capability_cli.add_commands(sub)
+    environment.add_commands(sub)
 
     sub.add_parser("init", help="Initialize workspace data, directories, instructions and local guides.")
     sub.add_parser("sync", help="Refresh AGENTS.md, CLAUDE.md and local guides.")
@@ -334,6 +335,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _dispatch(args: argparse.Namespace, svc: HubService) -> Any:
     cmd = args.cmd
+
+    if cmd == "env":
+        return environment.dispatch(args, svc.paths)
 
     if cmd == "capability":
         return capability_cli.dispatch(args, svc.capabilities)

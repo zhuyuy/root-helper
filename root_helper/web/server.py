@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
 from .. import __version__
+from ..environment import Environment
 from ..service import HubError, HubService
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -85,9 +86,16 @@ def create_server(service: HubService, host: str = "127.0.0.1", port: int = 0) -
                     self._send_bytes(HTTPStatus.OK, html, "text/html; charset=utf-8")
                     return
 
-                if path in ("/capabilities.js", "/capabilities.css"):
+                if path in ("/capabilities.js", "/capabilities.css", "/environment.js", "/environment.css"):
                     mime = "text/javascript" if path.endswith(".js") else "text/css"
                     self._send_bytes(HTTPStatus.OK, (STATIC_DIR / path[1:]).read_bytes(), mime + "; charset=utf-8")
+                    return
+
+                if path == "/api/environment":
+                    if self.client_address[0] not in ("127.0.0.1", "::1"):
+                        raise HubError("环境档案仅允许本机读取。", http_status=403)
+                    data = Environment(service.paths).dashboard(qs.get("id"), qs.get("base"))
+                    self._send_json(HTTPStatus.OK, data)
                     return
 
                 if path == "/api/capabilities":

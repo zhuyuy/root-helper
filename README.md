@@ -44,7 +44,7 @@ root-helper serve --background --open
 
 请在工作空间自己的 `.runtime` 中使用安装版命令。Git 升级需要登记键名为 `root-helper` 的项目，并设置正确的 `origin` 和目标分支。升级使用远端提交的快照，本地检出分支与未提交的文件保持原状。源码构建需要 Git 和可用的 Python 构建依赖。
 
-升级前暂停正在写入工作空间的其他任务。工具会先准备新包，再停止本工作空间跟踪的后台看板。它把 SQLite 在线备份、任务黑板、长期任务附件、能力库、专题手册、协作规范、Peer 配置和旧程序包存入 `.local/backups/self-update-<时间>/`，随后切换程序包，执行新版本的 `init` 和 `doctor`。原来运行的后台看板会在原端口重启。前台看板需要自行停止。输出包含备份位置和检查结果，Git 升级还会显示提交号。
+升级前暂停正在写入工作空间的其他任务。工具会先准备新包，再停止本工作空间跟踪的后台看板。它把 SQLite 在线备份、任务黑板、长期任务附件、能力库、本机环境档案、专题手册、协作规范、Peer 配置和旧程序包存入 `.local/backups/self-update-<时间>/`，随后切换程序包，执行新版本的 `init` 和 `doctor`。原来运行的后台看板会在原端口重启。前台看板需要自行停止。输出包含备份位置和检查结果，Git 升级还会显示提交号。
 
 ## 登记项目
 
@@ -86,6 +86,22 @@ root-helper tick
 # 查询周期指标（供 Agent 写日/周/月/季/年报）
 root-helper metrics --period weekly --date YYYY-MM-DD
 ```
+
+## 本机开发环境
+
+在已初始化的工作空间运行 `root-helper env collect` 建立快照。如果已有旧档案，先执行 `root-helper env import ./dev-environment`。通过看板「开发环境」浏览清单、对比快照和查看决策。采集使用当前 PATH 的工具版本，macOS 另有应用、Homebrew、JDK、扩展、配置摘要和失效链接检查。
+
+```sh
+root-helper env history
+root-helper env show
+root-helper env decisions
+root-helper env diff
+root-helper env diff --from <基准ID> --to <目标ID>
+root-helper env export --output ./environment.zip
+root-helper --home ./new-hub env import ./environment.zip
+```
+
+`env diff` 默认实时检查且不保存快照。指定两个 ID 时只读历史。档案位于 `.local/environment/`，不随任务 JSONL 导出。ZIP 包含私有配置和历史原件，请妥善保存。操作范围和恢复方式见 [开发环境手册](root_helper/templates/guides/environment.md)。
 
 ## 能力管理
 

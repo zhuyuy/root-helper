@@ -568,6 +568,7 @@ class RootHelperTests(unittest.TestCase):
         expected_guides = [
             ".local/guides/capabilities.md",
             ".local/guides/collab.md",
+            ".local/guides/environment.md",
             ".local/guides/ops.md",
             ".local/guides/reporting.md",
         ]

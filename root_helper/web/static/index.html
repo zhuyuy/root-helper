@@ -71,11 +71,13 @@
     }
 
     .brand {
+      min-width: 0;
       display: flex;
       align-items: center;
       gap: 10px;
     }
     .brand-mark {
+      flex-shrink: 0;
       width: 32px;
       height: 32px;
       border-radius: 8px;
@@ -88,7 +90,7 @@
       font-size: 13px;
     }
     .brand-title { font-weight: 700; font-size: 15px; letter-spacing: -0.01em; }
-    .brand-sub { font-size: 12px; color: var(--muted); }
+    .brand-sub { overflow-wrap: anywhere; font-size: 12px; color: var(--muted); }
 
     .nav-tabs {
       display: flex;
@@ -652,12 +654,15 @@
     .toast.error { background: var(--danger); }
 
     @media (max-width: 720px) {
+      .brand-sub { display: none; }
       .form-grid { grid-template-columns: 1fr; }
       .board { grid-template-columns: 1fr; }
     }
   </style>
   <link rel="stylesheet" href="/capabilities.css" />
   <script defer src="/capabilities.js"></script>
+  <link rel="stylesheet" href="/environment.css" />
+  <script defer src="/environment.js"></script>
 </head>
 <body>
   <div id="live-announcer" class="sr-only" role="status" aria-live="polite"></div>
@@ -676,6 +681,7 @@
       <button type="button" class="nav-tab" data-view="metrics">周期指标</button>
       <button type="button" class="nav-tab" data-view="projects">项目管理</button>
       <button type="button" class="nav-tab" data-view="capabilities">能力管理</button>
+      <button type="button" class="nav-tab" data-view="environment">开发环境</button>
     </nav>
 
     <div class="actions">
@@ -795,6 +801,39 @@
             <tbody id="m-inprog-tbody"></tbody>
           </table>
         </div>
+      </div>
+    </section>
+
+    <section id="view-environment" class="view-panel">
+      <div class="cap-header">
+        <div>
+          <h2>开发环境</h2>
+          <p>按采集时间查看本机工具、应用与配置变化。仅显示已保存的快照。</p>
+        </div>
+        <div class="actions">
+          <button class="btn" id="env-refresh">刷新</button>
+          <button class="btn btn-primary" id="env-copy">复制采集命令</button>
+        </div>
+      </div>
+      <div id="env-message" role="status"></div>
+      <div id="env-data" hidden>
+        <div class="env-filters">
+          <label>查看快照<select id="env-snapshot"></select></label>
+          <label>对比基准<select id="env-base"></select></label>
+        </div>
+        <div id="env-stats" class="grid-cards"></div>
+        <div class="panel-box" id="env-changes" hidden></div>
+        <div class="panel-box">
+          <div class="env-filters">
+            <label>清单分类<select id="env-category"></select></label>
+            <label>查找<input type="search" id="env-search" placeholder="名称或版本" /></label>
+          </div>
+          <div id="env-inventory" class="env-scroll"></div>
+        </div>
+      </div>
+      <div class="panel-box">
+        <h3>本机环境决策</h3>
+        <div id="env-decisions"></div>
       </div>
     </section>
 
@@ -1848,6 +1887,7 @@
         if (v === "metrics") await loadMetrics();
         if (v === "projects") await loadProjects();
         if (v === "capabilities") await loadCapabilities();
+        if (v === "environment") await loadEnvironment();
       });
     });
 

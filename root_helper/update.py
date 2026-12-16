@@ -51,6 +51,7 @@ def _backup(paths, dest):
             raise HubError("备份校验失败，已停止升级。")
     for source in (paths.tasks_artifacts_dir, paths.local_dir / "job-files",
                    paths.local_dir / "capabilities", paths.local_dir / "guides",
+                   paths.local_dir / "environment",
                    paths.peers_config_path, paths.root / "AGENTS.md", paths.root / "CLAUDE.md"):
         if source.is_dir():
             shutil.copytree(source, dest / source.name, symlinks=True)
