@@ -199,88 +199,6 @@
       padding: 14px 20px 40px;
     }
 
-    /* Live Active Execution Console */
-    .focus-console {
-      background: var(--surface);
-      border: 1px solid var(--border-strong);
-      border-radius: 12px;
-      padding: 13px 15px;
-      margin-bottom: 14px;
-      box-shadow: var(--shadow);
-    }
-    .focus-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      flex-wrap: wrap;
-      margin-bottom: 10px;
-    }
-    .focus-title {
-      font-weight: 700;
-      font-size: 13.5px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-    .focus-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
-      gap: 10px;
-    }
-    .focus-card {
-      border: 1px solid var(--border-strong);
-      border-left: 4px solid #f59e0b;
-      border-radius: 10px;
-      padding: 11px 13px;
-      background: var(--surface-muted);
-      cursor: pointer;
-      transition: background 0.12s, box-shadow 0.12s;
-    }
-    .focus-card:hover { background: #fff; box-shadow: var(--shadow); }
-    .focus-card.st-blocked { border-left-color: #ef4444; background: #fffafa; }
-    .focus-card.st-review { border-left-color: #8b5cf6; }
-    .focus-top {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-      margin-bottom: 6px;
-    }
-    .focus-id-row {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      flex-wrap: wrap;
-    }
-    .focus-id {
-      font-family: var(--mono);
-      font-weight: 700;
-      font-size: 12.5px;
-      color: var(--fg);
-      background: #fff;
-      border: 1px solid var(--border);
-      padding: 1px 7px;
-      border-radius: 5px;
-    }
-    .focus-copy-bar {
-      display: flex;
-      gap: 5px;
-      flex-wrap: wrap;
-      margin-top: 8px;
-      padding-top: 7px;
-      border-top: 1px dashed var(--border);
-    }
-    .focus-latest {
-      font-size: 12px;
-      color: var(--muted);
-      margin-top: 6px;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
     .summary-strip {
       display: flex;
       gap: 10px;
@@ -441,6 +359,7 @@
     .badge-p1 { background: var(--accent-soft); color: var(--accent); border-color: rgba(37, 99, 235, 0.25); }
     .badge-p2 { background: var(--surface-muted); color: var(--muted); }
     .badge-proj { background: #18181b; color: #fff; border-color: #18181b; font-family: var(--mono); }
+    .card .badges .badge { overflow-wrap: anywhere; }
     .badge-epic { background: var(--purple-soft); color: var(--purple); border-color: rgba(109, 40, 217, 0.25); }
     .badge-warn { background: var(--warn-soft); color: var(--warn); border-color: rgba(180, 83, 9, 0.3); }
     .badge-ok { background: var(--ok-soft); color: var(--ok); border-color: rgba(21, 128, 61, 0.3); }
@@ -735,7 +654,6 @@
     @media (max-width: 720px) {
       .form-grid { grid-template-columns: 1fr; }
       .board { grid-template-columns: 1fr; }
-      .focus-grid { grid-template-columns: 1fr; }
     }
   </style>
   <link rel="stylesheet" href="/capabilities.css" />
@@ -775,9 +693,6 @@
   <main class="shell">
     <!-- KANBAN VIEW -->
     <section id="view-kanban" class="view-panel active">
-      <!-- Live Active Execution Console -->
-      <div class="focus-console" id="focus-console"></div>
-
       <div class="summary-strip" id="summary-strip"></div>
 
       <div class="filter-bar">
@@ -904,8 +819,9 @@
           <label>临时任务<select id="cap-task"></select></label>
           <div class="cap-guide">
             <b>常驻</b>　分发到客户端目录<br>
-            <b>按需</b>　仅在检索时返回<br>
-            <b>停用</b>　从检索和分发中移除
+            <b>按需</b>　Agent 搜索后读取说明<br>
+            <b>停用</b>　从检索和分发中移除<br>
+            <b>继承</b>　清除本层设置，沿用上级规则。各层都未设置时默认按需。
           </div>
         </aside>
         <div class="panel-box cap-content">
@@ -1295,14 +1211,6 @@
       return `${(n / 1024).toFixed(1)} KB`;
     }
 
-    function leaseLabel(iso) {
-      if (!iso) return "";
-      const diffMin = Math.round((new Date(iso).getTime() - Date.now()) / 60000);
-      if (Number.isNaN(diffMin)) return "";
-      if (diffMin < 0) return `租约超时 ${Math.abs(diffMin)}m`;
-      return `租约剩 ${diffMin}m`;
-    }
-
     function announce(msg) {
       const region = document.getElementById("live-announcer");
       let out = msg;
@@ -1438,89 +1346,8 @@
       const data = await api("/api/tasks?" + qs.toString());
       state.tasks = data.tasks || [];
       state.counts = data.counts || {};
-      renderFocusConsole();
       renderSummary();
       renderBoard();
-    }
-
-    function renderFocusConsole() {
-      const box = document.getElementById("focus-console");
-      const activeTasks = state.tasks.filter(t => t.status === "active" || t.status === "blocked" || t.status === "review");
-      if (!activeTasks.length) {
-        box.innerHTML = `
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-            <div class="focus-title">
-              <span class="dot dot-active"></span>
-              正在执行焦点台
-              <span class="badge">空闲</span>
-            </div>
-            <span style="font-size:12.5px; color:var(--muted);">当前没有正在执行 / 阻塞 / 待审阅的任务，可在下方「待认领」列复制指令派给任意 Agent。</span>
-          </div>
-        `;
-        return;
-      }
-
-      const cardsHtml = activeTasks.map(t => {
-        const stMap = {
-          active: ["开发中 Active", "badge-warn"],
-          blocked: ["阻塞 Blocked", "badge-danger"],
-          review: ["待审阅 Review", "badge-epic"],
-        };
-        const [stLabel, stBadge] = stMap[t.status] || [t.status, ""];
-        const lease = t.status === "active" ? leaseLabel(t.lease_until) : "";
-        const others = (t.participants || []).filter(p => !p.is_owner);
-        const collabHtml = others.length
-          ? `<span class="badge" title="参与协作的 Agent">协作: ${others.map(p => esc(p.actor + (p.roles?.length ? `(${p.roles[0]})` : ""))).join(", ")}</span>`
-          : "";
-        const artBadge = t.artifact_count > 0
-          ? `<span class="badge badge-ok">黑板产物 ×${t.artifact_count}</span>`
-          : "";
-        const latest = t.latest_event
-          ? `<div class="focus-latest" title="${esc(t.latest_event.message)}">最新 [${esc(t.latest_event.actor)}]: ${esc(t.latest_event.message)}</div>`
-          : "";
-        const handoffSnippet = buildPromptSnippet(t.id, "handoff", t.status);
-        const reviewSnippet = buildPromptSnippet(t.id, "review", t.status);
-
-        return `
-          <div class="focus-card st-${esc(t.status)}" onclick="openTaskDrawer('${esc(t.id)}')">
-            <div class="focus-top">
-              <div class="focus-id-row">
-                <span class="focus-id">${esc(t.id)}</span>
-                <span class="badge ${stBadge}">${stLabel}</span>
-                <span class="badge badge-${t.priority.toLowerCase()}">${esc(t.priority)}</span>
-                ${t.project_key ? `<span class="badge badge-proj">${esc(t.project_key)}</span>` : ""}
-              </div>
-              ${t.mr_url && t.mr_url.startsWith("http") ? `<a href="${esc(t.mr_url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="font-size:12px;">MR ↗</a>` : ""}
-            </div>
-            <div style="font-weight:600; font-size:13.5px; margin-bottom:6px;">${esc(t.title)}</div>
-            <div class="badges" style="margin-bottom:4px;">
-              ${t.owner ? `<span class="badge badge-role">写锁: ${esc(t.owner)}${t.owner_role ? ` · ${esc(t.owner_role)}` : ""}</span>` : `<span class="badge">未持锁</span>`}
-              ${lease ? `<span class="badge ${lease.includes('超时') ? 'badge-danger' : ''}">${esc(lease)}</span>` : ""}
-              ${collabHtml}
-              ${artBadge}
-            </div>
-            ${t.status === "blocked" && t.blocked_reason ? `<div style="font-size:12px; color:var(--danger); margin-top:4px;">阻塞：${esc(t.blocked_reason)}</div>` : ""}
-            ${latest}
-            <div class="focus-copy-bar">
-              <button type="button" class="copy-btn" data-copy="${esc(t.id)}" data-toast="已复制 ${esc(t.id)}" onclick="handleCopyBtn(event)">复制 ID</button>
-              <button type="button" class="copy-btn" data-copy="${esc(handoffSnippet)}" data-toast="已复制 ${esc(t.id)} 接手指令" onclick="handleCopyBtn(event)">复制接手指令</button>
-              <button type="button" class="copy-btn" data-copy="${esc(reviewSnippet)}" data-toast="已复制 ${esc(t.id)} 只读审阅指令" onclick="handleCopyBtn(event)">复制审阅指令</button>
-            </div>
-          </div>
-        `;
-      }).join("");
-
-      box.innerHTML = `
-        <div class="focus-header">
-          <div class="focus-title">
-            <span class="dot dot-active"></span>
-            正在执行焦点台
-            <span class="badge badge-warn">${activeTasks.length} 项进行中/待跟进</span>
-          </div>
-          <span style="font-size:12px; color:var(--muted);">点击「复制 ID / 接手指令 / 审阅指令」可直接粘贴给任意 Agent 窗口（不会误触弹窗）</span>
-        </div>
-        <div class="focus-grid">${cardsHtml}</div>
-      `;
     }
 
     function handleCopyBtn(ev) {
@@ -1546,15 +1373,6 @@
 
     function renderCard(t) {
       const prioClass = `badge-${(t.priority || "P1").toLowerCase()}`;
-      const depWarn = t.status === "ready" && t.deps_satisfied === false
-        ? `<span class="badge badge-warn">依赖未完 (${(t.depends_on || []).join(", ")})</span>` : "";
-      const reworkBadge = t.rework_count > 0
-        ? `<span class="badge badge-warn">返工 ×${t.rework_count}</span>` : "";
-      const artBadge = t.artifact_count > 0
-        ? `<span class="badge badge-ok">产物 ×${t.artifact_count}</span>` : "";
-      const collabCnt = (t.participants || []).length;
-      const collabBadge = collabCnt > 1
-        ? `<span class="badge">${collabCnt} Agents</span>` : "";
       const mrLink = t.mr_url && t.mr_url.startsWith("http")
         ? `<a href="${esc(t.mr_url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">查看 MR ↗</a>`
         : (t.branch ? `<code>${esc(t.branch)}</code>` : "");
@@ -1581,14 +1399,7 @@
           ${blockedBanner}
           <div class="badges">
             ${t.project_key ? `<span class="badge badge-proj">${esc(t.project_key)}</span>` : `<span class="badge">个人/无项目</span>`}
-            <span class="badge">${esc(t.type)}</span>
-            ${t.owner_role && t.status === "active" ? `<span class="badge badge-role">${esc(t.owner_role)}</span>` : ""}
             ${t.epic ? `<span class="badge badge-epic">${esc(t.epic)}</span>` : ""}
-            ${artBadge}
-            ${collabBadge}
-            ${(t.tags || []).map(tag => `<span class="badge">#${esc(tag)}</span>`).join("")}
-            ${depWarn}
-            ${reworkBadge}
           </div>
           <div class="card-meta">
             <span>${t.owner ? `<code>${esc(t.owner)}</code>` : fmtTime(t.updated_at)}</span>

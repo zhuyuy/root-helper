@@ -106,7 +106,7 @@
   # 或后台无黑框静默常驻（支持 --status / --stop / --open）
   root-helper serve --background --open
   ```
-  内置置顶「正在执行焦点台」、防误触一键复制 `TASK-ID` / 接手指令 / 审阅指令、3 秒实时自动同步、抽屉内黑板产物在线预览、移交写锁（Handoff）、项目管理与周期指标面板。
+  任务卡片展示项目与主题，支持一键复制 `TASK-ID` / 接手指令 / 审阅指令、3 秒实时自动同步、抽屉内黑板产物在线预览、移交写锁（Handoff）、项目管理与周期指标面板。
 - **日 / 周 / 月 / 季 / 年报告指标协议（供 Agent 生成报告）**：
   ```powershell
   root-helper metrics --period <daily|weekly|monthly|quarterly|yearly|all> [--date <YYYY-MM-DD|YYYY-Www|YYYY-MM|YYYY-Qn|YYYY>] [--project <key>] [--epic <name>]
