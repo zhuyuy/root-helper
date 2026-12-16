@@ -52,7 +52,7 @@
       if (!packs.has(item.pack)) packs.set(item.pack, []);
       packs.get(item.pack).push(idx);
     });
-    const row = (idx, hidden = false) => {
+    const row = (idx, hidden = false, last = false) => {
       const item = visible[idx];
       const sourceRows = item.sources.map((s, index) => {
         const prefer = item.duplicate && index ? `<button class="btn btn-sm" data-source="${index}">选用此来源</button>` : "";
@@ -63,7 +63,8 @@
       }).join("");
       const sources = item.kind === "mcp" ? `<small>${esc(item.clients.join(" · "))}</small>` :
         `<details><summary>${item.duplicate ? `重复来源 ${item.sources.length} 项，首项生效 · ${esc(item.comparison || "")}` : "查看来源"}</summary>${sourceRows}</details>`;
-      return `<tr data-index="${idx}" ${hidden ? "hidden" : ""}>
+      const rowClass = item.pack ? (last ? "pack-member pack-end" : "pack-member") : "";
+      return `<tr data-index="${idx}" class="${rowClass}" ${hidden ? "hidden" : ""}>
         <td><input type="checkbox" aria-label="选择 ${esc(item.key)}" value="${esc(item.key)}"></td>
         <td><span class="cap-type ${item.kind}">${item.kind === "skill" ? "Skill" : item.kind.toUpperCase()}</span><b>${esc(item.name)}</b>
         ${item.external_sources?.length ? '<span class="cap-tag warn">客户端仍可发现</span>' : ""}
@@ -85,7 +86,7 @@
         return count ? labels[mode] + " " + count : "";
       }).filter(Boolean).join(" · ");
       const exceptions = members.filter(i => i.override !== "inherit").length;
-      return `<tr class="pack-row">
+      return `<tr class="pack-row${open ? " is-open" : ""}">
         <td></td><td><button type="button" data-pack="${esc(key)}" aria-expanded="${open}" ${filtering ? "disabled" : ""}>
           ${open ? "▾" : "▸"}　${esc(title)} <span class="cap-type">能力包</span> ${members.length} 项</button>
           <small>${partial ? "匹配 " + indices.length + " 项，清除筛选后可整包设置" :
@@ -93,7 +94,7 @@
         <td>${counts}</td><td><select data-pack="${esc(key)}" aria-label="${esc(title)} 整包设置" ${partial ? "disabled" : ""}>
           ${exceptions ? '<option disabled selected>单独设置</option>' : ""}
           ${options(Object.entries(labels), exceptions ? "" : members[0].pack_override)}</select></td></tr>` +
-        indices.map(i => row(i, !open)).join("");
+        indices.map((i, pos) => row(i, !open, pos === indices.length - 1)).join("");
     });
     el("rows").innerHTML = [...packRows, ...singles.map(i => row(i))].join("") || `<tr><td colspan="4" style="text-align:center;padding:44px 0;color:var(--muted)">
       ${data.items.length ? "没有匹配的能力" : "还没有登记能力。点击「登记能力」扫描本机 Skill 或查看导入命令。"}
