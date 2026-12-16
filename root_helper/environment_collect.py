@@ -74,11 +74,11 @@ def _applications(warnings):
     return result
 
 
-def _python_versions(warnings):
+def _python_versions(warnings, folders=(Path("/opt/homebrew/bin"), Path("/usr/local/bin"))):
     # Inspect known system and Homebrew interpreters without loading user/site packages.
     result = {}
     candidates = [Path("/usr/bin/python3")]
-    for folder in (Path("/opt/homebrew/bin"), Path("/usr/local/bin")):
+    for folder in folders:
         candidates.extend(p for p in folder.glob("python3.*") if re.fullmatch(r"python3\.\d+", p.name))
     for path in candidates:
         if not path.is_file():
@@ -99,30 +99,11 @@ def _macos(sections, warnings):
             text = _probe([brew, "list", option, "--versions"], warnings)
             if text is not None:
                 sections[key] = _packages(text)
-    configs = {}
-    for name in CONFIGS:
-        path = Path.home() / name
-        try:
-            if path.is_file() and path.stat().st_size <= 2**20:
-                configs[name] = hashlib.sha256(path.read_bytes()).hexdigest()
-            elif path.exists():
-                warnings.append(f"{name} 跳过非常规或超大文件")
-        except OSError:
-            warnings.append(f"{name} 无法读取")
-    sections["configs"] = configs
     sections["broken_links"] = {
         str(p): "失效" for folder in (Path("/usr/local/bin"), Path("/opt/homebrew/bin"),
                                     Path.home() / ".local/bin")
         for p in folder.glob("*") if p.is_symlink() and not p.exists()
     }
-    extensions = {}
-    for file in (Path.home() / ".vscode/extensions").glob("*/package.json"):
-        try:
-            meta = json.loads(file.read_text(encoding="utf-8"))
-            extensions[f"{meta['publisher']}.{meta['name']}"] = str(meta["version"])
-        except (KeyError, OSError, ValueError, TypeError):
-            warnings.append("未能读取一项 VS Code 扩展元数据")
-    sections["extensions"] = extensions
     jdks = {}
     for base in (Path("/Library"), Path.home() / "Library"):
         for f in (base / "Java/JavaVirtualMachines").glob("*/Contents/Info.plist"):
@@ -135,7 +116,104 @@ def _macos(sections, warnings):
     sections["jdks"] = jdks
 
 
-PLATFORM_PROBES = {"Darwin": _macos}
+def _user_metadata(system, sections, warnings):
+    config_files = {
+        "Darwin": CONFIGS,
+        "Linux": (".bashrc", ".profile", ".zshrc", ".config/fish/config.fish"),
+        "Windows": ("Documents/PowerShell/Microsoft.PowerShell_profile.ps1",
+                    "Documents/WindowsPowerShell/Microsoft.PowerShell_profile.ps1", ".gitconfig"),
+    }
+    configs = {}
+    for name in config_files.get(system, ()):
+        path = Path.home() / name
+        try:
+            if path.is_file() and path.stat().st_size <= 2**20:
+                configs[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+            elif path.exists():
+                warnings.append(f"{name} 跳过非常规或超大文件")
+        except OSError:
+            warnings.append(f"{name} 无法读取")
+    sections["configs"] = configs
+    extensions = {}
+    for file in (Path.home() / ".vscode/extensions").glob("*/package.json"):
+        try:
+            meta = json.loads(file.read_text(encoding="utf-8"))
+            extensions[f"{meta['publisher']}.{meta['name']}"] = str(meta["version"])
+        except (KeyError, OSError, ValueError, TypeError):
+            warnings.append("未能读取一项 VS Code 扩展元数据")
+    sections["extensions"] = extensions
+
+
+def _linux(sections, warnings):
+    try:
+        fields = platform.freedesktop_os_release()
+        sections["distribution"] = {fields.get("NAME", "Linux"): fields.get("VERSION_ID", "—")}
+    except OSError:
+        warnings.append("未找到 Linux 发行版元数据")
+    sections["pythons"] = _python_versions(warnings, (Path("/usr/bin"), Path("/usr/local/bin")))
+    sections["nvm"] = {d.name: d.name for d in (Path.home() / ".nvm/versions/node").glob("v*")
+                       if (d / "bin/node").is_file()}
+    sections["jdks"] = _jdk_releases([Path("/usr/lib/jvm"), Path("/opt/java")], warnings)
+    for tool, args in (("dpkg-query", ["-W", "-f=${binary:Package} ${Version} ${db:Status-Status}\\n"]),
+                       ("rpm", ["-qa", "--qf", "%{NAME}.%{ARCH} %{VERSION}-%{RELEASE}\\n"]),
+                       ("pacman", ["-Q"])):
+        if exe := shutil.which(tool):
+            output = _probe([exe, *args], warnings)
+            if output is not None:
+                if tool == "dpkg-query":
+                    output = "\n".join(s.removesuffix(" installed") for s in output.splitlines()
+                                       if s.endswith(" installed"))
+                sections[tool] = _packages(output)
+                break
+
+
+def _jdk_releases(roots, warnings):
+    result = {}
+    for base in roots:
+        for path in base.glob("*/release"):
+            if path.parent.is_symlink():
+                continue
+            try:
+                match = re.search(r'^JAVA_VERSION="([^"]+)"', path.read_text(encoding="utf-8"), re.M)
+                if match:
+                    result[path.parent.name] = match[1]
+            except (OSError, UnicodeError):
+                warnings.append("未能读取 JDK 版本")
+    return result
+
+
+def _registry_versions(reg, key, name_field, version_field):
+    values = {}
+    for hive in (reg.HKEY_LOCAL_MACHINE, reg.HKEY_CURRENT_USER):
+        for view in (reg.KEY_WOW64_64KEY, reg.KEY_WOW64_32KEY):
+            try:
+                with reg.OpenKey(hive, key, 0, reg.KEY_READ | view) as root:
+                    for index in range(reg.QueryInfoKey(root)[0]):
+                        try:
+                            item = reg.EnumKey(root, index)
+                            with reg.OpenKey(root, item) as sub:
+                                name = reg.QueryValueEx(sub, name_field)[0] if name_field else item
+                                version = reg.QueryValueEx(sub, version_field)[0]
+                                values[str(name)] = str(version)
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+    return values
+
+
+def _windows(sections, warnings):
+    import winreg
+
+    sections["applications"] = _registry_versions(
+        winreg, r"Software\Microsoft\Windows\CurrentVersion\Uninstall", "DisplayName", "DisplayVersion")
+    sections["pythons"] = _registry_versions(winreg, r"Software\Python\PythonCore", None, "Version")
+    roots = [Path(os.environ[k]) / vendor for k in ("ProgramFiles", "ProgramFiles(x86)") if os.environ.get(k)
+             for vendor in ("Java", "Eclipse Adoptium", "Microsoft", "Amazon Corretto")]
+    sections["jdks"] = _jdk_releases(roots, warnings)
+
+
+PLATFORM_PROBES = {"Darwin": _macos, "Linux": _linux, "Windows": _windows}
 
 
 def collect():
@@ -144,11 +222,16 @@ def collect():
     tools = {}
     for name, flags in COMMANDS.items():
         path = shutil.which(name)
+        if system == "Windows" and name == "python3":
+            path = shutil.which("python") or path
+            if path and "windowsapps" in path.lower():
+                path = None  # Avoid launching the Microsoft Store alias.
         if path:
             output = _probe([path, *flags], warnings)
             tools[name] = _line(output) if output else "版本未知"
     sections = {"tools": tools}
     if probe := PLATFORM_PROBES.get(system):
+        _user_metadata(system, sections, warnings)
         probe(sections, warnings)
     return {"collected_at": datetime.now().astimezone().isoformat(timespec="microseconds"),
             "platform": system, "architecture": platform.machine(),

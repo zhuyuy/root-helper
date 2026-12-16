@@ -57,4 +57,4 @@
 | 本机环境盘点、快照比较、环境决策查询与私有档案迁移 | `env` | 读取 [.local/guides/environment.md](.local/guides/environment.md) |
 | 生成日 / 周 / 月 / 季 / 年报或统计研发周期指标 | `metrics`（及只读视图 `v_task_metrics`） | 读取 [.local/guides/reporting.md](.local/guides/reporting.md) |
 | 项目白名单注册/归档、长期定时任务包登记与 ZIP 迁移、全库 JSONL 导出与导入 | `project add\|remove`, `job`, `export`, `import`, `migrate-legacy` | 读取 [.local/guides/ops.md](.local/guides/ops.md) |
-| 本地 Web 看板启停、超时锁回收与已合并 MR 巡检、工作空间健康检查与自升级 | `serve`, `tick`, `doctor`, `sync`, `self update` | 读取 [.local/guides/ops.md](.local/guides/ops.md)（仅在用户要求升级时执行 `self update`） |
+| 本地 Web 看板启停、超时锁回收与已合并 MR 巡检、工作空间健康检查与自升级 | `serve`, `tick`, `doctor`, `sync`, `self check`, `self update` | 读取 [.local/guides/ops.md](.local/guides/ops.md)（仅在用户要求升级时执行 `self update`） |

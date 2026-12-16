@@ -94,15 +94,19 @@ def sync_instructions(paths: HubPaths):
     return {"updated": updated}
 
 
-def sync_dashboard_launcher(paths: HubPaths) -> Path | None:
-    if os.name != "nt":
+def sync_dashboard_launcher(paths: HubPaths, *, requested=False) -> Path | None:
+    windows = os.name == "nt"
+    if not windows and not requested:
         return None
-    name = "Open Dashboard.cmd"
+    template_name = "Open Dashboard.cmd" if windows else "Open Dashboard.sh"
+    name = "Open Dashboard.command" if sys.platform == "darwin" else template_name
     launcher = paths.root / name
-    template = (Path(__file__).parent / "templates" / name).read_text(encoding="ascii")
+    template = (Path(__file__).parent / "templates" / template_name).read_text(encoding="ascii")
     try:
         with launcher.open("xb") as output:
-            output.write(template.replace("\n", "\r\n").encode("ascii"))
+            output.write((template.replace("\n", "\r\n") if windows else template).encode("ascii"))
+            if not windows:
+                os.fchmod(output.fileno(), 0o700)
     except FileExistsError:
         pass
     return launcher

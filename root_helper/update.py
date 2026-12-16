@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import importlib.util
 import shutil
 import sqlite3
 import subprocess
@@ -16,6 +17,7 @@ from pathlib import Path
 from . import __version__
 from .background import manage_server
 from .errors import HubError
+from .releases import check_release, download
 from .git_ops import run_git
 
 
@@ -77,7 +79,20 @@ def _install(staged, dest):
         rollback.pop_all()
 
 
-def update_workspace(svc, wheel=None):
+def _stage(wheel, staged):
+    options = ["--no-index", "--no-deps", "--target", str(staged), str(wheel)]
+    if importlib.util.find_spec("pip"):
+        _python("pip", "install", "--disable-pip-version-check", "--no-compile", *options)
+    elif uv := shutil.which("uv"):
+        result = subprocess.run([uv, "pip", "install", "--offline", "--no-cache",
+                                 "--python", sys.executable, *options], capture_output=True, text=True)
+        if result.returncode:
+            raise HubError(result.stderr.strip())
+    else:
+        raise HubError("当前环境缺少 pip 和 uv，请在 .runtime 执行 python -m ensurepip。")
+
+
+def update_workspace(svc, wheel=None, *, from_git=False):
     paths = svc.paths
     runtime = paths.root / ".runtime"
     if Path(sys.prefix).resolve() != runtime.resolve() or not Path(__file__).resolve().is_relative_to(runtime.resolve()):
@@ -90,15 +105,22 @@ def update_workspace(svc, wheel=None):
 
     with tempfile.TemporaryDirectory(dir=runtime) as tmp:
         revision = None
-        if wheel is None:
+        release = None
+        if from_git:
             wheel, revision = _build(svc, Path(tmp))
+        elif wheel is None:
+            release = check_release()
+            if not release["update_available"]:
+                return {**release, "updated": False, "version": __version__}
+            wheel = download(release, Path(tmp))
         wheel = wheel.expanduser().resolve()
         if not wheel.is_file() or not wheel.match("root_helper-*.whl"):
             raise HubError("请指定 root-helper 的 wheel 安装包。")
 
         staged = Path(tmp) / "package"
-        _python("pip", "install", "--disable-pip-version-check", "--no-index", "--no-deps",
-                "--no-compile", "--target", staged, wheel)
+        _stage(wheel, staged)
+        if release and not (staged / f"root_helper-{release['latest']}.dist-info").is_dir():
+            raise HubError("发布包内部版本与标签不一致。")
 
         if not (staged / "root_helper/update.py").is_file():
             raise HubError("该安装包不支持工作空间自升级。")
@@ -123,6 +145,7 @@ def update_workspace(svc, wheel=None):
         finally:
             if running:
                 server = cli("serve", "--background", "--host", state["host"], "--port", state["port"])
-        return {"previous_version": __version__, "version": health["version"], "revision": revision,
+        return {"updated": True, "source": "github" if release else "git" if from_git else "wheel",
+                "previous_version": __version__, "version": health["version"], "revision": revision,
                 "backup": dest.as_posix(), "instructions": initialized["instructions"],
                 "server": server if running else None, "health": health}

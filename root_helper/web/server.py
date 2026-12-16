@@ -408,6 +408,7 @@ def run_server(
     port: int = 0,
     open_browser: bool = False,
     background: bool = False,
+    view: Optional[str] = None,
 ) -> None:
     service.init_hub()
     server = create_server(service, host=host, port=port)
@@ -420,7 +421,7 @@ def run_server(
             record_server(service.paths, host, port)
         print(f"root-helper Web Kanban running at {url} (DB: {service.paths.db_path})", flush=True)
         if open_browser:
-            webbrowser.open(url)
+            webbrowser.open(url + (f"/#{view}" if view else ""))
         server.serve_forever()
     except KeyboardInterrupt:
         pass

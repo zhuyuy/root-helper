@@ -50,7 +50,8 @@ def _python_bg_exe() -> str:
 def _check_health(host: str, port: int, timeout: float = 0.8) -> Optional[Dict[str, Any]]:
     url = f"http://{host}:{port}/api/health"
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as resp:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(url, timeout=timeout) as resp:
             if resp.status == 200:
                 return json.loads(resp.read().decode("utf-8"))
     except (OSError, urllib.error.URLError, json.JSONDecodeError):
@@ -128,9 +129,10 @@ def _start_or_stop(paths: HubPaths, args: argparse.Namespace) -> Dict[str, Any]:
         raise HubError(f"Server still running at {url}.")
 
     current = tracked if tracked["running"] else _server_status(paths, args.host, args.port)
+    suffix = f"/#{args.view}" if getattr(args, "view", None) else ""
     if current["running"]:
         if args.open:
-            webbrowser.open(current["url"])
+            webbrowser.open(current["url"] + suffix)
         return {"status": "already_running", "url": current["url"], "pid": current["pid"]}
 
     cmd = [_python_bg_exe(), "-m", "root_helper", "--home", str(paths.root),
@@ -158,7 +160,7 @@ def _start_or_stop(paths: HubPaths, args: argparse.Namespace) -> Dict[str, Any]:
             current = _server_status(paths, state["host"], state["port"])
             if current["running"] and current["pid"] == state["pid"]:
                 if args.open:
-                    webbrowser.open(state["url"])
+                    webbrowser.open(state["url"] + suffix)
                 return {"status": "started", **state}
         if proc.poll() is not None:
             break
