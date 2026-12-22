@@ -6,13 +6,13 @@
 
 ---
 
-## 1. 五条绝对红线（Hard Redlines）
+## 1. 五条协作红线（Redlines）
 
 1. **严禁扫描或操作未白名单注册的目录**：只允许操作 `root-helper project list` 已注册的目标项目路径，严禁自行遍历磁盘猜测路径；建单命中未注册项目会自动进入 `blocked`，须立即停手请人类确认注册路径。
 2. **严禁未登记、未认领直接执行交办任务（Default Register-Then-Claim）**：对话交办任何目标项目任务（开发、修复、重构、文档维护、专项扫描/调研/诊断等）默认**必须**先 `add` 建单再 `claim` 原子认领（仅本工作空间本地规则维护、纯状态查询或人类显式免登记除外）。同一交付物的调研、审阅与实现**共用同一个 `<TASK-ID>`、同一个隔离工作树与同一个仓外黑板 `.local/tasks/<TASK-ID>/`**（唯一 `task.owner` 持写锁，其余只读伴飞），严禁重复拆单。
 3. **严禁绕过 CLI 直接修改 `.local/hub.db`**：所有建单、认领、交接、审阅、咨询留痕、续期、阻塞、提审、返工、归档与导入导出**必须**通过 `root-helper` 执行。只读统计仅限 `metrics` 命令或只读 SQL 查询 `v_task_metrics` 视图。
 4. **严禁污染目标仓库主工作区或泄露内部单号**：修改 Git 仓库文件必须在 `claim/handoff --setup-worktree` 创建的隔离工作树中进行，绝不在项目主目录切分支或改代码；调研报告、设计方案、审阅意见等中间产物**必须**存放在 `.local/tasks/<TASK-ID>/`；**严禁将内部单号（如 `TASK-YYYYMMDD-NNN`）或 `agent/`、`local/`、`wip/` 等临时前缀带入远程分支、Commit Message 或 MR/PR 标题与描述**。
-5. **严禁自动合入主干（No Auto-Merge）**：开发并验证通过后，只允许推送特性分支并通过 `glab mr create` 或 `gh pr create` 提审，**严禁执行 `glab mr merge` / `gh pr merge` 或直接向 `target_branch` 推送代码**。
+5. **未经用户要求不自行合入主干（No Unsolicited Merge）**：开发并验证通过后，默认仅推送特性分支并通过 `glab mr create` 或 `gh pr create` 提审，不擅自执行 `glab mr merge` / `gh pr merge` 或直接向 `target_branch` 推送代码；**若用户明确要求合入主干、执行合并或直接推送，则以用户指令为准直接执行，不再拦截或要求二次确认**。
 
 ---
 
@@ -37,7 +37,7 @@
    - **按需检索本地能力**：现有工具不足时，运行 `root-helper capability find "<关键词>" --task <TASK-ID>` 与 `root-helper capability show <类型:名称> --task <TASK-ID>`（跨项目时始终传当前 `--task`，按需读取不改变默认配置）。
    - **续租与阻塞上报**：耗时超 25 分钟运行 `root-helper heartbeat <TASK-ID> --agent "<YOUR_AGENT_ID>" --note "<当前进度>"`；待人类拍板方案或遇环境阻塞运行 `root-helper block <TASK-ID> --agent "<YOUR_AGENT_ID>" --reason "<明确待决问题>"`。
 4. **本地验证与交付收口**：
-   - **代码 / 文档修改单**：在 `worktree_path` 跑通目标项目 `verify_commands` 并确认无多余脏文件（若处于临时分支 `local/<TASK-ID>`，推送前须 `git -C "<WORKTREE_PATH>" branch -m "<type>/<concise-slug>"`），推送分支并创建 MR/PR 后流转至 `review`：
+   - **代码 / 文档修改单**：在 `worktree_path` 跑通目标项目 `verify_commands` 并确认无多余脏文件（若处于临时分支 `local/<TASK-ID>`，推送前须 `git -C "<WORKTREE_PATH>" branch -m "<type>/<concise-slug>"`），默认推送分支并创建 MR/PR 后流转至 `review`（用户明确要求直接合入或推送时以用户指令为准）：
      ```powershell
      root-helper review <TASK-ID> --agent "<YOUR_AGENT_ID>" --branch "<BRANCH_NAME>" --mr-url "<MR_URL>" --summary "<核心改动与验证摘要>"
      ```

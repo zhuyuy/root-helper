@@ -584,6 +584,10 @@ class RootHelperTests(unittest.TestCase):
         self.assertLessEqual(len(managed_block.splitlines()), 70)
         self.assertNotIn("backup.jsonl", managed_block)
         self.assertNotIn("peers.json", managed_block)
+        self.assertNotIn("严禁自动合入主干", managed_block)
+        self.assertNotIn("严禁执行 `glab mr merge`", managed_block)
+        self.assertIn("未经用户要求不自行合入主干", managed_block)
+        self.assertIn("以用户指令为准", managed_block)
         linked_guides = sorted(set(re.findall(r"\(\.local/guides/[a-z0-9_-]+\.md\)", managed_block)))
         self.assertEqual(linked_guides, [f"({g})" for g in expected_guides])
 
