@@ -44,6 +44,18 @@ def _build(svc, folder):
     return wheel, revision
 
 
+BACKUP_IGNORED_TASK_DIRS = (
+    "node_modules",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    "target",
+)
+
+
 def _backup(paths, dest):
     dest.mkdir(parents=True)
     with closing(sqlite3.connect(paths.db_path.as_uri() + "?mode=ro", uri=True)) as db, \
@@ -56,7 +68,12 @@ def _backup(paths, dest):
                    paths.local_dir / "environment",
                    paths.peers_config_path, paths.root / "AGENTS.md", paths.root / "CLAUDE.md"):
         if source.is_dir():
-            shutil.copytree(source, dest / source.name, symlinks=True)
+            ignore = (
+                shutil.ignore_patterns(*BACKUP_IGNORED_TASK_DIRS)
+                if source == paths.tasks_artifacts_dir
+                else None
+            )
+            shutil.copytree(source, dest / source.name, symlinks=True, ignore=ignore)
         elif source.is_file():
             shutil.copy2(source, dest / source.name)
 

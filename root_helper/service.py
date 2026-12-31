@@ -6,6 +6,7 @@ import datetime as dt
 import json
 import os
 import re
+import shutil
 import sqlite3
 import uuid
 from pathlib import Path
@@ -29,7 +30,7 @@ from .git_ops import (
 )
 from .peers import DEFAULT_PEER_TIMEOUT_SECONDS, build_consultation_prompt, inspect_peers, invoke_peer_cli
 
-TASK_STATUSES = ("ready", "active", "blocked", "review", "done", "cancelled", "archived")
+TASK_STATUSES = ("ready", "active", "blocked", "review", "monitoring", "done", "cancelled", "archived")
 TASK_TYPES = ("code", "doc", "research", "ops", "personal")
 TASK_PRIORITIES = ("P0", "P1", "P2")
 PERIOD_TYPES = ("daily", "weekly", "monthly", "quarterly", "yearly", "all")
@@ -45,7 +46,26 @@ NOTE_VERDICTS = (
 )
 _SYSTEM_ACTORS = frozenset({"system", "tick-reaper", "tick-mr-sync"})
 
+PIN_SENTINEL_FILE = ".pin"
+IGNORED_ARTIFACT_DIRS = frozenset(
+    {
+        ".git",
+        "node_modules",
+        ".venv",
+        "venv",
+        "__pycache__",
+        "target",
+        "dist",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        ".next",
+        ".turbo",
+    }
+)
+
 _PROJECT_KEY_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+_JOB_KEY_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 
 
 def parse_iso(ts: Optional[str]) -> Optional[dt.datetime]:
@@ -82,6 +102,28 @@ def _normalize_str_list(items: Optional[Iterable[str]]) -> List[str]:
     return [str(x).strip() for x in items if str(x).strip()]
 
 
+def _normalize_job_key(job_key: Optional[str]) -> Optional[str]:
+    if job_key is None:
+        return None
+    clean = str(job_key).strip()
+    if not clean:
+        return None
+    if not _JOB_KEY_RE.fullmatch(clean):
+        raise HubError(
+            f"Invalid job key '{clean}'. Use lowercase letters, digits, dot, dash, or underscore."
+        )
+    return clean
+
+
+def _should_skip_artifact_dir(parent: Path, dirname: str) -> bool:
+    if dirname.startswith(".") or dirname in IGNORED_ARTIFACT_DIRS:
+        return True
+    try:
+        return (parent / dirname / ".git").exists()
+    except OSError:
+        return False
+
+
 def _row_to_project(row: sqlite3.Row) -> Dict[str, Any]:
     d = dict(row)
     d.pop("max_concurrent", None)  # Older databases retain this unused column.
@@ -98,6 +140,8 @@ def _row_to_task(
     deps_satisfied: Optional[bool] = None,
 ) -> Dict[str, Any]:
     d = dict(row)
+    d["pinned"] = bool(d.get("pinned", 0))
+    d["job_key"] = d.get("job_key") or None
     d["tags"] = json.loads(d.pop("tags_json", "[]") or "[]")
     d["depends_on"] = depends_on if depends_on is not None else []
     if deps_satisfied is not None:
@@ -459,7 +503,7 @@ class HubService:
         for r in rows:
             tid = r["task_id"]
             deps_map[tid].append(r["depends_on_id"])
-            if r["dep_status"] != "done":
+            if r["dep_status"] not in ("done", "monitoring"):
                 sat_map[tid] = False
         return deps_map, sat_map
 
@@ -487,20 +531,66 @@ class HubService:
             art_dir.mkdir(parents=True, exist_ok=True)
         return art_dir
 
+    def _sync_pin_sentinel(
+        self,
+        task_id: str,
+        *,
+        pinned: bool,
+        title: str = "",
+        job_key: Optional[str] = None,
+    ) -> None:
+        art_dir = self._task_artifact_dir(task_id, create=pinned)
+        sentinel = art_dir / PIN_SENTINEL_FILE
+        if pinned:
+            payload = {
+                "task_id": task_id.strip().upper(),
+                "pinned": True,
+                "title": title,
+                "job_key": job_key,
+                "updated_at": now_iso(),
+            }
+            sentinel.write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+        elif sentinel.is_file():
+            try:
+                sentinel.unlink()
+            except OSError:
+                pass
+
+    def _load_linked_job_summary(
+        self, conn: sqlite3.Connection, job_key: Optional[str]
+    ) -> Optional[Dict[str, Any]]:
+        if not job_key:
+            return None
+        row = conn.execute("SELECT manifest FROM jobs WHERE key = ?", (job_key,)).fetchone()
+        if not row:
+            return None
+        try:
+            spec = json.loads(row[0])
+        except json.JSONDecodeError:
+            return None
+        return {
+            "key": spec.get("key"),
+            "title": spec.get("title"),
+            "scheduler": spec.get("scheduler"),
+            "project_key": spec.get("project_key"),
+            "description": spec.get("description"),
+            "health_check": spec.get("health_check"),
+            "logs": spec.get("logs"),
+        }
+
     def _count_task_artifacts(self, task_id: str) -> int:
         art_dir = self.paths.task_artifact_dir(task_id)
         if not art_dir.exists():
             return 0
         cnt = 0
         try:
-            for entry in os.scandir(art_dir):
-                if entry.name.startswith("."):
-                    continue
-                if entry.is_file():
-                    cnt += 1
-                elif entry.is_dir():
-                    for root_d, _, files in os.walk(entry.path):
-                        cnt += sum(1 for f in files if not f.startswith("."))
+            for root_d, dirs, files in os.walk(art_dir):
+                root_path = Path(root_d)
+                dirs[:] = [d for d in dirs if not _should_skip_artifact_dir(root_path, d)]
+                cnt += sum(1 for f in files if not f.startswith("."))
         except OSError:
             return 0
         return cnt
@@ -511,7 +601,8 @@ class HubService:
             return []
         items: List[Dict[str, Any]] = []
         for root_d, dirs, files in os.walk(art_dir):
-            dirs[:] = [d for d in dirs if not d.startswith(".")]
+            root_path = Path(root_d)
+            dirs[:] = [d for d in dirs if not _should_skip_artifact_dir(root_path, d)]
             for fn in files:
                 if fn.startswith("."):
                     continue
@@ -743,6 +834,8 @@ class HubService:
         tags: Optional[Sequence[str]] = None,
         depends_on: Optional[Sequence[str]] = None,
         branch: Optional[str] = None,
+        pinned: bool = False,
+        job_key: Optional[str] = None,
         source: str = "cli",
         actor: str = "human",
         status: Optional[str] = None,
@@ -765,6 +858,7 @@ class HubService:
             except GitOpsError as exc:
                 raise HubError(str(exc)) from exc
 
+        clean_job_key = _normalize_job_key(job_key)
         tag_list = _normalize_tags(tags)
         dep_ids = [d.strip().upper() for d in (depends_on or []) if d.strip()]
         clean_epic = epic.strip() if epic and epic.strip() else None
@@ -800,15 +894,16 @@ class HubService:
                 tid = self._next_task_id(conn)
                 uid = uuid.uuid4().hex
                 ts = now_iso()
-                completed_at = ts if resolved_status == "done" else None
+                effective_pinned = bool(pinned) or resolved_status == "monitoring"
+                completed_at = ts if resolved_status in ("done", "monitoring") else None
 
                 conn.execute(
                     """
                     INSERT INTO tasks (
                         id, uid, project_key, title, description, type, priority, status,
-                        epic, tags_json, branch, blocked_reason, source,
+                        pinned, job_key, epic, tags_json, branch, blocked_reason, source,
                         created_at, updated_at, completed_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         tid,
@@ -819,6 +914,8 @@ class HubService:
                         ttype,
                         prio,
                         resolved_status,
+                        1 if effective_pinned else 0,
+                        clean_job_key,
                         clean_epic,
                         json.dumps(tag_list, ensure_ascii=False),
                         branch,
@@ -844,6 +941,8 @@ class HubService:
                         else f"创建个人/通用任务进入 `{resolved_status}`。"
                     )
                 )
+                if effective_pinned:
+                    init_msg += "（已开启长期防回收保护）"
                 self._add_event(
                     conn,
                     task_id=tid,
@@ -852,10 +951,18 @@ class HubService:
                     from_status=None,
                     to_status=resolved_status,
                     message=init_msg,
-                    payload={"source": source, "project_key": proj_key, "epic": clean_epic},
+                    payload={
+                        "source": source,
+                        "project_key": proj_key,
+                        "epic": clean_epic,
+                        "pinned": effective_pinned,
+                        "job_key": clean_job_key,
+                    },
                     created_at=ts,
                 )
-            return self.get_task(tid)
+        if effective_pinned:
+            self._sync_pin_sentinel(tid, pinned=True, title=clean_title, job_key=clean_job_key)
+        return self.get_task(tid)
 
     def list_tasks(
         self,
@@ -866,6 +973,8 @@ class HubService:
         priority: Optional[str] = None,
         epic: Optional[str] = None,
         tag: Optional[str] = None,
+        job_key: Optional[str] = None,
+        pinned_only: bool = False,
         query: Optional[str] = None,
         ready_only: bool = False,
         include_cancelled: bool = False,
@@ -903,12 +1012,19 @@ class HubService:
                 where.append("LOWER(COALESCE(t.epic, '')) = LOWER(?)")
                 params.append(epic.strip())
 
+            if job_key and job_key.strip():
+                where.append("t.job_key = ?")
+                params.append(job_key.strip())
+
+            if pinned_only:
+                where.append("t.pinned = 1")
+
             if query and query.strip():
                 like = f"%{query.strip()}%"
                 where.append(
-                    "(t.id LIKE ? OR t.title LIKE ? OR t.description LIKE ? OR COALESCE(t.epic, '') LIKE ? OR COALESCE(t.branch, '') LIKE ?)"
+                    "(t.id LIKE ? OR t.title LIKE ? OR t.description LIKE ? OR COALESCE(t.epic, '') LIKE ? OR COALESCE(t.branch, '') LIKE ? OR COALESCE(t.job_key, '') LIKE ?)"
                 )
-                params.extend([like, like, like, like, like])
+                params.extend([like, like, like, like, like, like])
 
             sql = """
                 SELECT t.*, p.forge AS project_forge, p.local_path AS project_path, p.target_branch AS project_target_branch
@@ -924,11 +1040,12 @@ class HubService:
                         WHEN 'review' THEN 1
                         WHEN 'blocked' THEN 2
                         WHEN 'ready' THEN 3
-                        WHEN 'done' THEN 4
-                        ELSE 5
+                        WHEN 'monitoring' THEN 4
+                        WHEN 'done' THEN 5
+                        ELSE 6
                     END,
                     CASE t.priority WHEN 'P0' THEN 0 WHEN 'P1' THEN 1 ELSE 2 END,
-                    CASE WHEN t.status = 'done' THEN t.completed_at ELSE '' END DESC,
+                    CASE WHEN t.status IN ('done', 'monitoring') THEN COALESCE(t.updated_at, t.completed_at, '') ELSE '' END DESC,
                     t.id ASC
             """
             rows = conn.execute(sql, params).fetchall()
@@ -989,10 +1106,12 @@ class HubService:
                 events, task.get("owner"), task.get("owner_role")
             )
             task["participants"] = participants
+            linked_job = self._load_linked_job_summary(conn, task.get("job_key"))
             return {
                 "task": task,
                 "events": events,
                 "project": project_cfg,
+                "linked_job": linked_job,
                 "artifacts": artifacts,
                 "participants": participants,
             }
@@ -1010,8 +1129,11 @@ class HubService:
         tags: Optional[Sequence[str]] = None,
         summary: Optional[str] = None,
         depends_on: Optional[Sequence[str]] = None,
+        pinned: Optional[bool] = None,
+        job_key: Optional[str] = None,
         actor: str = "human",
     ) -> Dict[str, Any]:
+        sentinel_sync: Optional[Tuple[str, bool, str, Optional[str]]] = None
         with self._conn() as conn:
             with write_tx(conn):
                 row = self._get_task_row(conn, task_id)
@@ -1063,6 +1185,23 @@ class HubService:
                     updates["summary"] = summary.strip()
                     changed_fields.append("summary")
 
+                if pinned is not None:
+                    if not pinned and row["status"] == "monitoring":
+                        raise HubError(
+                            f"Task {tid} is in 'monitoring' status and must remain pinned. Move it to 'done' before unpinning.",
+                            http_status=409,
+                        )
+                    p_int = 1 if pinned else 0
+                    if p_int != int(row["pinned"] or 0):
+                        updates["pinned"] = p_int
+                        changed_fields.append("pinned")
+
+                if job_key is not None:
+                    clean_jk = _normalize_job_key(job_key)
+                    if clean_jk != row["job_key"]:
+                        updates["job_key"] = clean_jk
+                        changed_fields.append("job_key")
+
                 if project is not None:
                     if project.strip() == "":
                         if row["project_key"] is not None:
@@ -1113,6 +1252,20 @@ class HubService:
                         payload={"fields": changed_fields},
                         created_at=ts,
                     )
+                    final_pinned = bool(updates.get("pinned", row["pinned"]))
+                    final_title = str(updates.get("title", row["title"]))
+                    final_jk = updates.get("job_key", row["job_key"])
+                    if "pinned" in changed_fields or (
+                        final_pinned and ("title" in changed_fields or "job_key" in changed_fields)
+                    ):
+                        sentinel_sync = (tid, final_pinned, final_title, final_jk)
+            if sentinel_sync is not None:
+                self._sync_pin_sentinel(
+                    sentinel_sync[0],
+                    pinned=sentinel_sync[1],
+                    title=sentinel_sync[2],
+                    job_key=sentinel_sync[3],
+                )
             detail = self.get_task(tid)
             if "project_key" in changed_fields:
                 self.capabilities.attach(detail)
@@ -1181,26 +1334,35 @@ class HubService:
                 else:
                     row = self._get_task_row(conn, str(task_id))
                     claimed_tid = row["id"]
-                    if row["status"] != "ready":
+                    if row["status"] not in ("ready", "monitoring"):
                         hint = (
                             f" Use 'handoff {claimed_tid} --to {actor}' to take over write lock or 'join {claimed_tid} --agent {actor}' for read-only review."
                             if row["status"] == "active"
                             else ""
                         )
                         raise HubError(
-                            f"Task {claimed_tid} is in state '{row['status']}', expected 'ready'.{hint}",
+                            f"Task {claimed_tid} is in state '{row['status']}', expected 'ready' or 'monitoring'.{hint}",
                             code=2,
                             http_status=409,
                         )
-                    qrow = conn.execute(
-                        "SELECT * FROM v_task_ready_queue WHERE id = ?", (claimed_tid,)
-                    ).fetchone()
-                    if qrow and not force and not qrow["deps_satisfied"]:
-                        raise HubError(
-                            f"Task {claimed_tid} has unfinished dependencies ({qrow['deps_done']}/{qrow['deps_total']} done).",
-                            code=2,
-                            http_status=409,
-                        )
+                    if not force:
+                        deps_map, sat_map = self._load_deps_map(conn, [claimed_tid])
+                        if not sat_map[claimed_tid]:
+                            total_deps = len(deps_map[claimed_tid])
+                            done_cnt = conn.execute(
+                                """
+                                SELECT COUNT(*) AS c
+                                FROM task_dependencies d
+                                JOIN tasks dep ON dep.id = d.depends_on_id
+                                WHERE d.task_id = ? AND dep.status IN ('done', 'monitoring')
+                                """,
+                                (claimed_tid,),
+                            ).fetchone()["c"]
+                            raise HubError(
+                                f"Task {claimed_tid} has unfinished dependencies ({done_cnt}/{total_deps} done).",
+                                code=2,
+                                http_status=409,
+                            )
 
                 row = self._get_task_row(conn, claimed_tid)
                 default_role = "research" if row["type"] == "research" else "implement"
@@ -1270,10 +1432,10 @@ class HubService:
                         conn.execute(
                             """
                             UPDATE tasks
-                            SET status = 'ready', owner = NULL, owner_role = NULL, claimed_at = NULL, lease_until = NULL, updated_at = ?
+                            SET status = ?, owner = NULL, owner_role = NULL, claimed_at = NULL, lease_until = NULL, updated_at = ?
                             WHERE id = ?
                             """,
-                            (ts, claimed_tid),
+                            (prev_status, ts, claimed_tid),
                         )
                         self._add_event(
                             conn,
@@ -1281,7 +1443,7 @@ class HubService:
                             event_type="released",
                             actor=actor,
                             from_status="active",
-                            to_status="ready",
+                            to_status=prev_status,
                             message=f"创建 worktree 失败，自动回滚认领：{exc}",
                             created_at=ts,
                         )
@@ -1352,9 +1514,9 @@ class HubService:
                 row = self._get_task_row(conn, task_id)
                 tid = row["id"]
                 prev_status = row["status"]
-                if prev_status not in ("active", "ready"):
+                if prev_status not in ("active", "ready", "monitoring"):
                     raise HubError(
-                        f"Task {tid} is in state '{prev_status}'; only 'active' or 'ready' tasks can be handed off.",
+                        f"Task {tid} is in state '{prev_status}'; only 'active', 'ready', or 'monitoring' tasks can be handed off.",
                         code=2,
                         http_status=409,
                     )
@@ -1396,7 +1558,11 @@ class HubService:
                     (target_actor, resolved_role, ts, lease_until, ts, tid),
                 )
 
-                from_desc = f"`{prev_owner}` ({prev_role or 'unspecified'})" if prev_owner else "`ready`"
+                from_desc = (
+                    f"`{prev_owner}` ({prev_role or 'unspecified'})"
+                    if prev_owner
+                    else f"`{prev_status}`"
+                )
                 msg_parts = [f"写锁交接：{from_desc} → `{target_actor}` (`{resolved_role}`)"]
                 if norm_artifacts:
                     msg_parts.append(f"黑板产物：{', '.join(f'`{a}`' for a in norm_artifacts)}")
@@ -1538,6 +1704,7 @@ class HubService:
             "blocked",
             "rework",
             "submitted_review",
+            "monitoring",
         }
         recent_messages = [
             {
@@ -1556,8 +1723,10 @@ class HubService:
         ][-10:]
 
         capabilities = self.capabilities.summary(task["id"])
+        linked_job = detail.get("linked_job")
         return {
             **({"capabilities": capabilities} if capabilities else {}),
+            **({"linked_job": linked_job} if linked_job else {}),
             "task": {
                 "id": task["id"],
                 "title": task["title"],
@@ -1566,6 +1735,8 @@ class HubService:
                 "type": task["type"],
                 "priority": task["priority"],
                 "status": task["status"],
+                "pinned": task["pinned"],
+                "job_key": task["job_key"],
                 "epic": task["epic"],
                 "tags": task["tags"],
                 "branch": task["branch"],
@@ -2036,7 +2207,7 @@ class HubService:
                 row = self._get_task_row(conn, task_id)
                 tid = row["id"]
                 prev = row["status"]
-                if prev not in ("review", "blocked", "done"):
+                if prev not in ("review", "blocked", "done", "monitoring"):
                     raise HubError(f"Task {tid} is '{prev}', cannot request rework.", http_status=409)
                 new_prio = row["priority"]
                 if priority:
@@ -2076,6 +2247,101 @@ class HubService:
             self.capabilities.sync(tid)
         return removed, message
 
+    def monitor_task(
+        self,
+        task_id: str,
+        *,
+        note: str = "",
+        summary: Optional[str] = None,
+        job_key: Optional[str] = None,
+        cleanup_worktree: bool = False,
+        force_cleanup: bool = False,
+        mr_merged_at: Optional[str] = None,
+        merge_commit_sha: Optional[str] = None,
+        actor: str = "human",
+    ) -> Dict[str, Any]:
+        clean_jk = _normalize_job_key(job_key) if job_key is not None else None
+        wt_cleaned = False
+        wt_msg = "skipped"
+        project_cfg: Optional[Dict[str, Any]] = None
+        wt_path: Optional[str] = None
+
+        with self._conn() as conn:
+            row = self._get_task_row(conn, task_id)
+            tid = row["id"]
+            if row["status"] == "archived":
+                raise HubError("Restore the archived task first.", http_status=409)
+            if row["status"] == "cancelled":
+                raise HubError(f"Task {tid} is cancelled; reopen it first.", http_status=409)
+            wt_path = row["worktree_path"]
+            if row["project_key"]:
+                prow = conn.execute(
+                    "SELECT * FROM projects WHERE key = ?", (row["project_key"],)
+                ).fetchone()
+                if prow:
+                    project_cfg = _row_to_project(prow)
+
+        if cleanup_worktree and wt_path:
+            wt_cleaned, wt_msg = self._cleanup_worktree(tid, project_cfg, wt_path, force_cleanup)
+
+        with self._conn() as conn:
+            with write_tx(conn):
+                row = self._get_task_row(conn, tid)
+                prev = row["status"]
+                if prev == "archived":
+                    raise HubError("Restore the archived task first.", http_status=409)
+                if prev == "cancelled":
+                    raise HubError(f"Task {tid} is cancelled; reopen it first.", http_status=409)
+                ts = now_iso()
+                new_summary = summary.strip() if summary and summary.strip() else row["summary"]
+                if not new_summary and note and note.strip():
+                    new_summary = note.strip()
+                new_wt = None if wt_cleaned else row["worktree_path"]
+                merged_at = mr_merged_at or row["mr_merged_at"]
+                final_jk = clean_jk if job_key is not None else row["job_key"]
+                final_title = row["title"]
+                conn.execute(
+                    """
+                    UPDATE tasks
+                    SET status = 'monitoring', pinned = 1, job_key = ?,
+                        owner = NULL, owner_role = NULL, lease_until = NULL, blocked_reason = NULL,
+                        worktree_path = ?, summary = ?, mr_merged_at = ?,
+                        completed_at = COALESCE(completed_at, ?), updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (final_jk, new_wt, new_summary, merged_at, ts, ts, tid),
+                )
+                msg = "转入长期监测（自动开启防回收保护）"
+                if final_jk:
+                    msg += f" [job: `{final_jk}`]"
+                if note and note.strip():
+                    msg += f"：{note.strip()}"
+                if cleanup_worktree:
+                    msg += f" (worktree: {wt_msg})"
+                self._add_event(
+                    conn,
+                    task_id=tid,
+                    event_type="monitoring",
+                    actor=actor,
+                    from_status=prev,
+                    to_status="monitoring",
+                    message=msg,
+                    payload={
+                        "pinned": True,
+                        "job_key": final_jk,
+                        "worktree_cleaned": wt_cleaned,
+                        "worktree_message": wt_msg,
+                        "mr_merged_at": merged_at,
+                        "merge_commit_sha": merge_commit_sha,
+                    },
+                    created_at=ts,
+                )
+        self._sync_pin_sentinel(tid, pinned=True, title=final_title, job_key=final_jk)
+        res = self.get_task(tid)
+        res["worktree_cleaned"] = wt_cleaned
+        res["worktree_message"] = wt_msg
+        return res
+
     def complete_task(
         self,
         task_id: str,
@@ -2084,6 +2350,7 @@ class HubService:
         summary: Optional[str] = None,
         cleanup_worktree: bool = False,
         force_cleanup: bool = False,
+        unpin: bool = False,
         mr_merged_at: Optional[str] = None,
         merge_commit_sha: Optional[str] = None,
         actor: str = "human",
@@ -2121,17 +2388,27 @@ class HubService:
                     new_summary = note.strip()
                 new_wt = None if wt_cleaned else row["worktree_path"]
                 merged_at = mr_merged_at or row["mr_merged_at"]
+                was_pinned = bool(row["pinned"])
+                final_pinned = 0 if unpin else (1 if was_pinned else 0)
+                final_title = row["title"]
+                final_jk = row["job_key"]
                 conn.execute(
                     """
                     UPDATE tasks
-                    SET status = 'done', lease_until = NULL, blocked_reason = NULL,
+                    SET status = 'done', pinned = ?, owner = CASE WHEN status = 'monitoring' THEN NULL ELSE owner END,
+                        owner_role = CASE WHEN status = 'monitoring' THEN NULL ELSE owner_role END,
+                        lease_until = NULL, blocked_reason = NULL,
                         worktree_path = ?, summary = ?, mr_merged_at = ?,
                         completed_at = COALESCE(completed_at, ?), updated_at = ?
                     WHERE id = ?
                     """,
-                    (new_wt, new_summary, merged_at, ts, ts, tid),
+                    (final_pinned, new_wt, new_summary, merged_at, ts, ts, tid),
                 )
                 msg = "任务完成并归档"
+                if was_pinned and not unpin:
+                    msg += "（保留长期防回收保护标记）"
+                elif was_pinned and unpin:
+                    msg += "（已显式解除防回收保护标记）"
                 if note and note.strip():
                     msg += f"：{note.strip()}"
                 if cleanup_worktree:
@@ -2145,6 +2422,7 @@ class HubService:
                     to_status="done",
                     message=msg,
                     payload={
+                        "pinned": bool(final_pinned),
                         "worktree_cleaned": wt_cleaned,
                         "worktree_message": wt_msg,
                         "mr_merged_at": merged_at,
@@ -2152,6 +2430,10 @@ class HubService:
                     },
                     created_at=ts,
                 )
+        if was_pinned:
+            self._sync_pin_sentinel(
+                tid, pinned=bool(final_pinned), title=final_title, job_key=final_jk
+            )
         res = self.get_task(tid)
         res["worktree_cleaned"] = wt_cleaned
         res["worktree_message"] = wt_msg
@@ -2247,7 +2529,7 @@ class HubService:
                 row = self._get_task_row(conn, task_id)
                 tid = row["id"]
                 prev = row["status"]
-                if prev not in ("done", "cancelled", "blocked"):
+                if prev not in ("done", "cancelled", "blocked", "monitoring"):
                     raise HubError(f"Task {tid} is '{prev}', cannot reopen.", http_status=409)
                 ts = now_iso()
                 conn.execute(
@@ -2404,7 +2686,7 @@ class HubService:
             with self._conn() as conn:
                 review_rows = conn.execute(
                     """
-                    SELECT t.id, t.mr_url, t.project_key
+                    SELECT t.id, t.mr_url, t.project_key, t.pinned
                     FROM tasks t
                     WHERE t.status = 'review' AND t.mr_url IS NOT NULL AND t.mr_url <> ''
                     """
@@ -2417,22 +2699,36 @@ class HubService:
             for r in review_rows:
                 tid = r["id"]
                 mr_url = r["mr_url"]
+                is_pinned = bool(r["pinned"])
                 proj = proj_rows.get(r["project_key"]) if r["project_key"] else None
                 is_merged, state_label, merged_at, merge_sha = check_mr_status(proj, mr_url)
                 mr_checked.append({"id": tid, "mr_url": mr_url, "state": state_label})
                 if is_merged:
-                    done_res = self.complete_task(
-                        tid,
-                        note="检测到远端 MR 已合并，自动归档。",
-                        cleanup_worktree=True,
-                        mr_merged_at=merged_at or now_iso(),
-                        merge_commit_sha=merge_sha,
-                        actor="tick-mr-sync",
-                    )
+                    if is_pinned:
+                        done_res = self.monitor_task(
+                            tid,
+                            note="检测到远端 MR 已合并，长期保护任务自动转入 monitoring 监测。",
+                            cleanup_worktree=True,
+                            mr_merged_at=merged_at or now_iso(),
+                            merge_commit_sha=merge_sha,
+                            actor="tick-mr-sync",
+                        )
+                        target_status = "monitoring"
+                    else:
+                        done_res = self.complete_task(
+                            tid,
+                            note="检测到远端 MR 已合并，自动归档。",
+                            cleanup_worktree=True,
+                            mr_merged_at=merged_at or now_iso(),
+                            merge_commit_sha=merge_sha,
+                            actor="tick-mr-sync",
+                        )
+                        target_status = "done"
                     auto_merged.append(
                         {
                             "id": tid,
                             "mr_url": mr_url,
+                            "target_status": target_status,
                             "merge_commit_sha": merge_sha,
                             "worktree_cleaned": done_res.get("worktree_cleaned"),
                         }
@@ -2508,7 +2804,7 @@ class HubService:
             completed_in = [
                 r
                 for r in all_metrics_rows
-                if r["status"] == "done" and _in_window(r.get("completed_at"))
+                if r["status"] in ("done", "monitoring") and _in_window(r.get("completed_at"))
             ]
             cancelled_in = [
                 r
@@ -2594,6 +2890,24 @@ class HubService:
                 if r["status"] in ("active", "review", "blocked")
             ]
 
+            monitoring_list = [
+                {
+                    "id": r["id"],
+                    "title": r["title"],
+                    "project_key": r["project_key"],
+                    "type": r["type"],
+                    "priority": r["priority"],
+                    "epic": r["epic"],
+                    "pinned": bool(r.get("pinned", 0)),
+                    "job_key": r.get("job_key"),
+                    "summary": r["summary"],
+                    "updated_at": r["updated_at"],
+                    "completed_at": r["completed_at"],
+                }
+                for r in all_metrics_rows
+                if r["status"] == "monitoring"
+            ]
+
             completed_list = sorted(
                 [
                     {
@@ -2602,6 +2916,9 @@ class HubService:
                         "project_key": r["project_key"],
                         "type": r["type"],
                         "priority": r["priority"],
+                        "status": r["status"],
+                        "pinned": bool(r.get("pinned", 0)),
+                        "job_key": r.get("job_key"),
                         "epic": r["epic"],
                         "tags": r["tags"],
                         "owner": r["owner"],
@@ -2630,6 +2947,7 @@ class HubService:
                 "totals": {
                     "created": len(created_in),
                     "completed": len(completed_in),
+                    "monitoring": len(monitoring_list),
                     "cancelled": len(cancelled_in),
                     "mr_merged": mr_merged_count,
                     "rework_events": rework_events,
@@ -2653,8 +2971,169 @@ class HubService:
                 },
                 "daily_series": daily_series,
                 "completed_tasks": completed_list,
+                "monitoring_tasks": monitoring_list,
                 "in_progress_tasks": in_progress,
             }
+
+    # ------------------------------------------------------------------
+    # Controlled Blackboard Cleanup (Respects monitoring, pin, job & disk sentinels)
+    # ------------------------------------------------------------------
+
+    def clean_artifacts(
+        self,
+        *,
+        older_than_days: int = 30,
+        apply: bool = False,
+        include_cancelled: bool = True,
+        actor: str = "human",
+    ) -> Dict[str, Any]:
+        if older_than_days < 0:
+            raise HubError("--older-than must be >= 0.")
+
+        cutoff = now_local() - dt.timedelta(days=older_than_days)
+        eligible_statuses = {"done", "cancelled"} if include_cancelled else {"done"}
+        art_root = self.paths.tasks_artifacts_dir
+        if not art_root.is_dir():
+            return {
+                "dry_run": not apply,
+                "older_than_days": older_than_days,
+                "cleaned_count": 0,
+                "reclaimed_bytes": 0,
+                "candidates": [],
+                "protected": [],
+            }
+
+        with self._conn() as conn:
+            task_map = {
+                r["id"]: dict(r)
+                for r in conn.execute("SELECT * FROM tasks").fetchall()
+            }
+
+        candidates: List[Dict[str, Any]] = []
+        protected: List[Dict[str, Any]] = []
+        cleaned_count = 0
+        reclaimed_bytes = 0
+
+        for entry in sorted(art_root.iterdir(), key=lambda p: p.name):
+            if not entry.is_dir() and not entry.is_symlink():
+                continue
+            tid = entry.name.strip().upper()
+            if entry.is_symlink():
+                protected.append({"task_id": tid, "path": entry.as_posix(), "reason": "symlink"})
+                continue
+
+            row = task_map.get(tid)
+            if not row:
+                protected.append(
+                    {"task_id": tid, "path": entry.as_posix(), "reason": "untracked_directory"}
+                )
+                continue
+
+            st = row["status"]
+            if st not in eligible_statuses:
+                protected.append(
+                    {"task_id": tid, "status": st, "path": entry.as_posix(), "reason": f"status:{st}"}
+                )
+                continue
+
+            if bool(row.get("pinned")):
+                protected.append(
+                    {"task_id": tid, "status": st, "path": entry.as_posix(), "reason": "pinned"}
+                )
+                continue
+
+            if row.get("job_key"):
+                protected.append(
+                    {
+                        "task_id": tid,
+                        "status": st,
+                        "path": entry.as_posix(),
+                        "reason": f"linked_job:{row['job_key']}",
+                    }
+                )
+                continue
+
+            if (entry / PIN_SENTINEL_FILE).exists():
+                protected.append(
+                    {"task_id": tid, "status": st, "path": entry.as_posix(), "reason": "disk_pin_sentinel"}
+                )
+                continue
+
+            if (entry / "job.json").exists():
+                protected.append(
+                    {"task_id": tid, "status": st, "path": entry.as_posix(), "reason": "contains_job_json"}
+                )
+                continue
+
+            has_pid = any(entry.glob("*.pid")) or (
+                (entry / "private").is_dir() and any((entry / "private").glob("*.pid"))
+            )
+            if has_pid:
+                protected.append(
+                    {"task_id": tid, "status": st, "path": entry.as_posix(), "reason": "contains_pid_file"}
+                )
+                continue
+
+            ref_ts = parse_iso(row.get("completed_at") or row.get("updated_at") or row.get("created_at"))
+            if older_than_days > 0 and (ref_ts is None or ref_ts > cutoff):
+                protected.append(
+                    {
+                        "task_id": tid,
+                        "status": st,
+                        "path": entry.as_posix(),
+                        "reason": "within_retention_window",
+                    }
+                )
+                continue
+
+            total_bytes = 0
+            file_count = 0
+            for root_d, _, files in os.walk(entry):
+                for fn in files:
+                    file_count += 1
+                    try:
+                        total_bytes += (Path(root_d) / fn).stat().st_size
+                    except OSError:
+                        pass
+
+            item = {
+                "task_id": tid,
+                "title": row["title"],
+                "status": st,
+                "completed_at": row.get("completed_at"),
+                "path": entry.as_posix(),
+                "files": file_count,
+                "bytes": total_bytes,
+            }
+            if apply:
+                shutil.rmtree(entry)
+                cleaned_count += 1
+                reclaimed_bytes += total_bytes
+                with self._conn() as conn:
+                    with write_tx(conn):
+                        self._add_event(
+                            conn,
+                            task_id=tid,
+                            event_type="cleaned",
+                            actor=actor,
+                            from_status=st,
+                            to_status=st,
+                            message=f"回收历史黑板目录（清理 {file_count} 个文件 / {total_bytes} bytes，保留工单记录与交付摘要）",
+                            payload={"files": file_count, "bytes": total_bytes},
+                        )
+            else:
+                reclaimed_bytes += total_bytes
+            candidates.append(item)
+
+        return {
+            "dry_run": not apply,
+            "older_than_days": older_than_days,
+            "cleaned_count": cleaned_count,
+            "candidate_count": len(candidates),
+            "reclaimed_bytes": reclaimed_bytes,
+            "candidates": candidates,
+            "protected": protected,
+        }
 
     # ------------------------------------------------------------------
     # Portable JSONL Export & Import
@@ -2783,19 +3262,25 @@ class HubService:
                 known_projects = {
                     r["key"] for r in conn.execute("SELECT key FROM projects").fetchall()
                 }
+                pinned_to_sync: List[Tuple[str, str, Optional[str]]] = []
                 for t in tasks_buf:
                     ts = now_iso()
                     pk = t.get("project_key")
                     if pk and pk not in known_projects:
                         pk = None
+                    st = t.get("status") or "ready"
+                    if st not in TASK_STATUSES:
+                        st = "ready"
+                    pinned_int = 1 if (t.get("pinned") or st == "monitoring") else 0
+                    jk = _normalize_job_key(t.get("job_key"))
                     conn.execute(
                         """
                         INSERT INTO tasks (
                             id, uid, project_key, title, description, type, priority, status,
-                            epic, tags_json, owner, owner_role, claimed_at, lease_until, worktree_path,
-                            branch, mr_url, mr_merged_at, blocked_reason, summary, source,
+                            pinned, job_key, epic, tags_json, owner, owner_role, claimed_at, lease_until,
+                            worktree_path, branch, mr_url, mr_merged_at, blocked_reason, summary, source,
                             rework_count, created_at, updated_at, completed_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT(id) DO UPDATE SET
                             project_key = excluded.project_key,
                             title = excluded.title,
@@ -2803,6 +3288,8 @@ class HubService:
                             type = excluded.type,
                             priority = excluded.priority,
                             status = excluded.status,
+                            pinned = excluded.pinned,
+                            job_key = excluded.job_key,
                             epic = excluded.epic,
                             tags_json = excluded.tags_json,
                             owner = excluded.owner,
@@ -2828,7 +3315,9 @@ class HubService:
                             t.get("description") or "",
                             t.get("type") or "code",
                             t.get("priority") or "P1",
-                            t.get("status") or "ready",
+                            st,
+                            pinned_int,
+                            jk,
                             t.get("epic"),
                             json.dumps(t.get("tags") or [], ensure_ascii=False),
                             t.get("owner"),
@@ -2849,6 +3338,8 @@ class HubService:
                         ),
                     )
                     imported["tasks"] += 1
+                    if pinned_int:
+                        pinned_to_sync.append((t["id"], t["title"], jk))
 
                 for d in deps_buf:
                     cur = conn.execute(
@@ -2891,5 +3382,8 @@ class HubService:
                             ),
                         )
                         imported["events"] += 1
+
+        for tid_item, title_item, jk_item in pinned_to_sync:
+            self._sync_pin_sentinel(tid_item, pinned=True, title=title_item, job_key=jk_item)
 
         return {"imported": imported}

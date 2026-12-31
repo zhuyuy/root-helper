@@ -146,7 +146,7 @@ class CapabilityRegistry:
                 "LEFT JOIN capability_members m ON p.key=m.project_key WHERE p.archived=0 ORDER BY p.key"
             )]
             tasks = [dict(r) for r in conn.execute(
-                "SELECT id,title,project_key FROM tasks WHERE status IN ('active','review','blocked') ORDER BY id DESC"
+                "SELECT id,title,project_key FROM tasks WHERE status IN ('active','review','blocked','monitoring') ORDER BY id DESC"
             )]
         for item in items.values():
             definition = item.pop("definition")
