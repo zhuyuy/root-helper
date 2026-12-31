@@ -23,6 +23,8 @@
       --danger-soft: #fef2f2;
       --purple: #6d28d9;
       --purple-soft: #f5f3ff;
+      --teal: #0f766e;
+      --teal-soft: #f0fdfa;
       --radius: 10px;
       --shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 6px 20px rgba(0, 0, 0, 0.04);
       --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -288,8 +290,49 @@
     .dot-active { background: #f59e0b; }
     .dot-blocked { background: #ef4444; }
     .dot-review { background: #8b5cf6; }
+    .dot-monitoring { background: #0d9488; }
     .dot-done { background: #16a34a; }
     .dot-cancelled { background: #71717a; }
+
+    .monitoring-zone {
+      background: linear-gradient(180deg, rgba(240, 253, 250, 0.9), rgba(255, 255, 255, 0.82));
+      border: 1px solid rgba(15, 118, 110, 0.28);
+      border-radius: 12px;
+      padding: 11px 13px;
+      margin-bottom: 14px;
+    }
+    .monitoring-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .monitoring-header.expanded {
+      padding-bottom: 10px;
+      margin-bottom: 10px;
+      border-bottom: 1px solid rgba(15, 118, 110, 0.16);
+    }
+    .monitoring-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+      gap: 10px;
+    }
+    .monitoring-summary {
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 7px;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .btn-teal {
+      background: var(--teal-soft);
+      color: var(--teal);
+      border-color: rgba(15, 118, 110, 0.35);
+    }
+    .btn-teal:hover { filter: brightness(0.97); }
 
     .col-count {
       font-family: var(--mono);
@@ -367,6 +410,8 @@
     .badge-ok { background: var(--ok-soft); color: var(--ok); border-color: rgba(21, 128, 61, 0.3); }
     .badge-role { background: var(--accent-soft); color: var(--accent); border-color: rgba(37, 99, 235, 0.28); font-family: var(--mono); }
     .badge-danger { background: var(--danger-soft); color: var(--danger); border-color: rgba(185, 28, 28, 0.3); }
+    .badge-pin { background: var(--teal-soft); color: var(--teal); border-color: rgba(15, 118, 110, 0.32); font-weight: 600; }
+    .badge-job { background: var(--purple-soft); color: var(--purple); border-color: rgba(109, 40, 217, 0.28); font-family: var(--mono); }
 
     .card-meta {
       display: flex;
@@ -720,6 +765,9 @@
         </select>
         <input type="text" id="f-epic" placeholder="Epic 筛选" style="width:140px;" />
         <label class="checkbox-label">
+          <input type="checkbox" id="f-pinned" /> 只看保护
+        </label>
+        <label class="checkbox-label">
           <input type="checkbox" id="f-cancelled" /> 显示已取消
         </label>
         <label class="checkbox-label">
@@ -727,6 +775,8 @@
         </label>
         <button type="button" class="btn btn-sm" id="btn-refresh">立即刷新</button>
       </div>
+
+      <section id="monitoring-zone" class="monitoring-zone" hidden></section>
 
       <div class="board" id="kanban-board"></div>
     </section>
@@ -976,6 +1026,16 @@
             <label>前置依赖任务 ID（逗号分隔）</label>
             <input type="text" id="nt-deps" placeholder="如：TASK-YYYYMMDD-NNN" />
           </div>
+          <div class="form-field">
+            <label>关联长期任务 Job Key（可选）</label>
+            <input type="text" id="nt-job" list="job-presets" placeholder="如：rotate-logs" />
+            <datalist id="job-presets"></datalist>
+          </div>
+          <div class="form-field full">
+            <label class="checkbox-label" style="color:var(--fg);">
+              <input type="checkbox" id="nt-pinned" /> 📌 标记为长期任务（防回收保护，MR 合并后自动进入长期监测区）
+            </label>
+          </div>
           <div class="form-field full">
             <label>需求背景与验收标准</label>
             <textarea id="nt-desc" placeholder="- 背景说明&#10;- 验收标准"></textarea>
@@ -1132,6 +1192,8 @@
 
       <div class="action-bar" id="dt-actions"></div>
 
+      <div id="dt-linked-job-box"></div>
+
       <!-- Blackboard Artifacts Section -->
       <div class="artifact-box" id="dt-artifacts-box"></div>
 
@@ -1177,6 +1239,10 @@
               <label>前置依赖 ID（逗号分隔）</label>
               <input type="text" id="ed-deps" />
             </div>
+            <div class="form-field">
+              <label>关联长期任务 Job Key</label>
+              <input type="text" id="ed-job" list="job-presets" placeholder="留空表示不关联" />
+            </div>
             <div class="form-field full">
               <label>需求背景与验收标准</label>
               <textarea id="ed-desc"></textarea>
@@ -1214,11 +1280,13 @@
     const state = {
       hubRoot: "",
       projects: [],
+      jobs: [],
       tasks: [],
       counts: {},
       selectedTaskId: null,
       lastMetrics: null,
       expandAllDone: false,
+      collapseMonitoring: false,
       liveSync: true,
       previewArtifact: null,
     };
@@ -1316,6 +1384,9 @@
 
     function buildPromptSnippet(taskId, mode, status) {
       const cli = cliPrefix();
+      if (status === "monitoring" && mode !== "review") {
+        return `维护长期监测任务 ${taskId}（请先运行 \`${cli} brief ${taskId}\` 读取上下文与黑板产物，再用 \`${cli} claim ${taskId} --agent <你的ID> --role implement\` 接管写锁；维护验证完成后运行 \`${cli} monitor ${taskId} --note "<维护摘要>"\` 放回长期监测区）`;
+      }
       if (mode === "claim" || (mode === "handoff" && status === "ready")) {
         return `认领并处理任务 ${taskId}（先运行 \`${cli} brief ${taskId}\` 查看上下文，再用 \`${cli} claim ${taskId} --agent <你的ID>\` 认领）`;
       }
@@ -1358,8 +1429,18 @@
     }
 
     async function loadProjects() {
-      const data = await api("/api/projects");
-      state.projects = data.projects || [];
+      const [projData, jobData] = await Promise.all([
+        api("/api/projects"),
+        api("/api/jobs").catch(() => ({ jobs: [] })),
+      ]);
+      state.projects = projData.projects || [];
+      state.jobs = jobData.jobs || [];
+      const jobDatalist = document.getElementById("job-presets");
+      if (jobDatalist) {
+        jobDatalist.innerHTML = state.jobs
+          .map(j => `<option value="${esc(j.key)}">${esc(j.title || j.key)}</option>`)
+          .join("");
+      }
       populateProjectSelects();
       renderProjectsTable();
     }
@@ -1371,12 +1452,14 @@
       const type = document.getElementById("f-type").value;
       const prio = document.getElementById("f-priority").value;
       const epic = document.getElementById("f-epic").value.trim();
+      const pinnedOnly = document.getElementById("f-pinned").checked;
       const incCan = document.getElementById("f-cancelled").checked;
       if (q) qs.set("query", q);
       if (proj) qs.set("project", proj);
       if (type) qs.set("type", type);
       if (prio) qs.set("priority", prio);
       if (epic) qs.set("epic", epic);
+      if (pinnedOnly) qs.set("pinned", "1");
       const archive = document.getElementById("f-archived").checked;
       document.getElementById("f-cancelled").disabled = archive;
       if (archive) qs.set("status", "archived");
@@ -1401,6 +1484,7 @@
         ["待审阅 MR", c.review || 0, "var(--purple)"],
         ["阻塞待拍板", c.blocked || 0, "var(--danger)"],
         ["待认领", c.ready || 0, "var(--accent)"],
+        ["长期监测", c.monitoring || 0, "var(--teal)"],
         ["已完成", c.done || 0, "var(--ok)"],
       ].map(([label, val, color]) => `
         <div class="stat-pill">
@@ -1423,6 +1507,12 @@
       const dispatchBtn = canArchive
         ? `<button type="button" class="copy-btn" data-copy="${esc(buildPromptSnippet(t.id, t.status === 'ready' ? 'claim' : 'handoff', t.status))}" data-toast="已复制 ${esc(t.id)} 派单指令" onclick="handleCopyBtn(event)">派单</button>`
         : "";
+      const pinChip = t.pinned
+        ? `<span class="badge badge-pin" title="长期保护：禁止自动回收黑板目录">📌 保护</span>`
+        : "";
+      const jobChip = t.job_key
+        ? `<span class="badge badge-job" title="关联长期任务 Job">⚙ ${esc(t.job_key)}</span>`
+        : "";
 
       return `
         <article class="card" onclick="openTaskDrawer('${esc(t.id)}')">
@@ -1432,7 +1522,11 @@
               <button type="button" class="copy-btn" data-copy="${esc(t.id)}" data-toast="已复制 ${esc(t.id)}" onclick="handleCopyBtn(event)">复制</button>
               ${dispatchBtn}
             </div>
-            <span class="badge ${prioClass}">${esc(t.priority)}</span>
+            <div style="display:inline-flex; gap:4px; align-items:center; flex-wrap:wrap; justify-content:flex-end;">
+              ${pinChip}
+              ${jobChip}
+              <span class="badge ${prioClass}">${esc(t.priority)}</span>
+            </div>
           </div>
           <div class="card-title">${esc(t.title)}</div>
           ${blockedBanner}
@@ -1450,6 +1544,72 @@
       `;
     }
 
+    function toggleMonitoringZone(ev) {
+      if (ev) ev.stopPropagation();
+      state.collapseMonitoring = !state.collapseMonitoring;
+      renderBoard();
+    }
+
+    function renderMonitoringCard(t) {
+      const prioClass = `badge-${(t.priority || "P1").toLowerCase()}`;
+      const maintainSnip = buildPromptSnippet(t.id, "claim", "monitoring");
+      const mrLink = t.mr_url && t.mr_url.startsWith("http")
+        ? `<a href="${esc(t.mr_url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">查看 MR ↗</a>`
+        : (t.branch ? `<code>${esc(t.branch)}</code>` : "");
+      return `
+        <article class="card" onclick="openTaskDrawer('${esc(t.id)}')">
+          <div class="card-top">
+            <div class="task-id-group">
+              <span class="task-id">${esc(t.id)}</span>
+              <button type="button" class="copy-btn" data-copy="${esc(t.id)}" data-toast="已复制 ${esc(t.id)}" onclick="handleCopyBtn(event)">复制</button>
+              <button type="button" class="copy-btn" data-copy="${esc(maintainSnip)}" data-toast="已复制 ${esc(t.id)} 维护指令" onclick="handleCopyBtn(event)">维护</button>
+            </div>
+            <div style="display:inline-flex; gap:4px; align-items:center;">
+              <span class="badge badge-pin">📌 保护</span>
+              <span class="badge ${prioClass}">${esc(t.priority)}</span>
+            </div>
+          </div>
+          <div class="card-title">${esc(t.title)}</div>
+          ${t.summary ? `<div class="monitoring-summary">${esc(t.summary)}</div>` : ""}
+          <div style="display:flex; flex-wrap:wrap; gap:5px; margin-bottom:6px;">
+            ${t.project_key ? `<span class="badge badge-proj">${esc(t.project_key)}</span>` : `<span class="badge">个人/无项目</span>`}
+            ${t.job_key ? `<span class="badge badge-job">⚙ ${esc(t.job_key)}</span>` : ""}
+            ${t.epic ? `<span class="badge badge-epic">${esc(t.epic)}</span>` : ""}
+          </div>
+          <div class="card-meta">
+            <span>维护: ${fmtTime(t.updated_at)}</span>
+            <span>${mrLink}</span>
+            <button type="button" class="copy-btn" onclick="event.stopPropagation(); doAction('done', '${esc(t.id)}')">结单 → Done</button>
+          </div>
+        </article>
+      `;
+    }
+
+    function renderMonitoringZone(archive) {
+      const zone = document.getElementById("monitoring-zone");
+      const monTasks = state.tasks.filter(t => t.status === "monitoring");
+      if (archive || !monTasks.length) {
+        zone.hidden = true;
+        zone.innerHTML = "";
+        return;
+      }
+      zone.hidden = false;
+      const expanded = !state.collapseMonitoring;
+      zone.innerHTML = `
+        <div class="monitoring-header${expanded ? " expanded" : ""}">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <span class="col-title"><span class="dot dot-monitoring"></span>长期监测 / 常驻运行 (Monitoring)</span>
+            <span class="col-count">${monTasks.length}</span>
+            <span style="font-size:12px; color:var(--muted);">已释放写锁 · 防回收保护开启 · 可直接 claim / handoff 维护</span>
+          </div>
+          <button type="button" class="btn btn-sm" onclick="toggleMonitoringZone(event)">
+            ${expanded ? "收起监测区" : `展开 ${monTasks.length} 项监测任务`}
+          </button>
+        </div>
+        ${expanded ? `<div class="monitoring-grid">${monTasks.map(renderMonitoringCard).join("")}</div>` : ""}
+      `;
+    }
+
     function toggleExpandDone(ev) {
       ev.stopPropagation();
       state.expandAllDone = !state.expandAllDone;
@@ -1459,6 +1619,7 @@
     function renderBoard() {
       const showCancelled = document.getElementById("f-cancelled").checked;
       const archive = document.getElementById("f-archived").checked;
+      renderMonitoringZone(archive);
       const cols = archive ? [{ key: "archived", label: "已归档" }] : showCancelled
         ? [...COLUMNS, { key: "cancelled", label: "已取消 (Cancelled)" }]
         : COLUMNS;
@@ -1556,14 +1717,16 @@
         document.getElementById("dt-copy-strip").innerHTML = `
           <button type="button" class="copy-btn" data-copy="${esc(t.id)}" data-toast="已复制 ${esc(t.id)}" onclick="handleCopyBtn(event)">复制 ID (${esc(t.id)})</button>
           ${t.status === "ready" ? `<button type="button" class="copy-btn" data-copy="${esc(claimSnip)}" data-toast="已复制认领指令" onclick="handleCopyBtn(event)">复制认领指令</button>` : ""}
-          <button type="button" class="copy-btn" data-copy="${esc(handoffSnip)}" data-toast="已复制接手指令" onclick="handleCopyBtn(event)">复制接手指令</button>
+          ${t.status === "monitoring" ? `<button type="button" class="copy-btn" data-copy="${esc(claimSnip)}" data-toast="已复制维护指令" onclick="handleCopyBtn(event)">复制维护指令</button>` : `<button type="button" class="copy-btn" data-copy="${esc(handoffSnip)}" data-toast="已复制接手指令" onclick="handleCopyBtn(event)">复制接手指令</button>`}
           <button type="button" class="copy-btn" data-copy="${esc(reviewSnip)}" data-toast="已复制只读审阅指令" onclick="handleCopyBtn(event)">复制审阅指令</button>
         `;
 
         document.getElementById("dt-badges").innerHTML = `
           <span class="badge badge-${t.priority.toLowerCase()}">${esc(t.priority)}</span>
-          <span class="badge badge-ok">${esc(t.status)}</span>
+          <span class="badge ${t.status === 'monitoring' ? 'badge-pin' : 'badge-ok'}">${esc(t.status)}</span>
           <span class="badge">${esc(t.type)}</span>
+          ${t.pinned ? `<span class="badge badge-pin">📌 长期保护（禁止回收）</span>` : ""}
+          ${t.job_key ? `<span class="badge badge-job">⚙ job:${esc(t.job_key)}</span>` : ""}
           ${t.project_key ? `<span class="badge badge-proj">${esc(t.project_key)}</span>` : ""}
           ${t.owner ? `<span class="badge badge-role">写锁: ${esc(t.owner)}${t.owner_role ? ` · ${esc(t.owner_role)}` : ""}</span>` : ""}
           ${t.rework_count > 0 ? `<span class="badge badge-warn">返工 ×${t.rework_count}</span>` : ""}
@@ -1588,36 +1751,69 @@
 
         // Contextual actions
         const btns = [];
-        if (t.status === "active" || t.status === "ready") {
-          btns.push(`<button type="button" class="btn btn-primary btn-sm" onclick="openHandoffModal()">移交写锁 (Handoff)</button>`);
+        if (t.status === "active" || t.status === "ready" || t.status === "monitoring") {
+          btns.push(`<button type="button" class="btn btn-primary btn-sm" onclick="openHandoffModal()">${t.status === "monitoring" ? "接手维护 (Handoff)" : "移交写锁 (Handoff)"}</button>`);
+        }
+        if (t.status === "monitoring") {
+          btns.push(`<button type="button" class="btn btn-ok btn-sm" onclick="doAction('done')">结束监测 → Done</button>`);
+          btns.push(`<button type="button" class="btn btn-warn btn-sm" onclick="doAction('block')">标记阻塞</button>`);
         }
         if (t.status === "blocked") {
           btns.push(`<button type="button" class="btn btn-ok btn-sm" onclick="doAction('unblock')">解除阻塞 → Ready</button>`);
         }
         if (t.status === "review") {
           btns.push(`<button type="button" class="btn btn-ok btn-sm" onclick="doAction('done')">确认完成 → Done</button>`);
+          btns.push(`<button type="button" class="btn btn-teal btn-sm" onclick="doAction('monitor')">转入长期监测</button>`);
           btns.push(`<button type="button" class="btn btn-warn btn-sm" onclick="doAction('rework')">打回返工 → Ready</button>`);
         }
         if (t.status === "active") {
           btns.push(`<button type="button" class="btn btn-ok btn-sm" onclick="doAction('done')">标记完成 → Done</button>`);
+          btns.push(`<button type="button" class="btn btn-teal btn-sm" onclick="doAction('monitor')">转入长期监测</button>`);
           btns.push(`<button type="button" class="btn btn-sm" onclick="doAction('release')">释放回队列</button>`);
           btns.push(`<button type="button" class="btn btn-warn btn-sm" onclick="doAction('block')">标记阻塞</button>`);
         }
         if (t.status === "ready") {
           btns.push(`<button type="button" class="btn btn-ok btn-sm" onclick="doAction('done')">直接完成 → Done</button>`);
+          btns.push(`<button type="button" class="btn btn-teal btn-sm" onclick="doAction('monitor')">转入长期监测</button>`);
           btns.push(`<button type="button" class="btn btn-warn btn-sm" onclick="doAction('block')">标记阻塞</button>`);
         }
-        if (!["done", "cancelled", "archived"].includes(t.status)) {
+        if (!["done", "cancelled", "archived", "monitoring"].includes(t.status)) {
           btns.push(`<button type="button" class="btn btn-sm" onclick="doAction('archive')">归档</button>`);
           btns.push(`<button type="button" class="btn btn-danger btn-sm" onclick="doAction('cancel')">取消任务</button>`);
         }
+        if (t.status === "done") {
+          btns.push(`<button type="button" class="btn btn-teal btn-sm" onclick="doAction('monitor')">转入长期监测</button>`);
+        }
         if (t.status === "done" || t.status === "cancelled") {
           btns.push(`<button type="button" class="btn btn-sm" onclick="doAction('reopen')">重新打开 → Ready</button>`);
+        }
+        if (!t.pinned && t.status !== "monitoring") {
+          btns.push(`<button type="button" class="btn btn-teal btn-sm" onclick="doAction('pin')">📌 标记长期保护</button>`);
+        } else if (t.pinned && t.status !== "monitoring") {
+          btns.push(`<button type="button" class="btn btn-sm" onclick="doAction('unpin')">解除保护标记</button>`);
         }
         if (t.status === "archived") {
           btns.push(`<button type="button" class="btn btn-sm" onclick="doAction('restore')">恢复到待认领</button>`);
         }
         document.getElementById("dt-actions").innerHTML = btns.join("");
+
+        // Linked Job Box
+        const linkedJob = data.linked_job;
+        const jobBox = document.getElementById("dt-linked-job-box");
+        if (linkedJob || t.job_key) {
+          jobBox.innerHTML = `
+            <div class="artifact-box" style="border-color:rgba(109, 40, 217, 0.28); background:var(--purple-soft);">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+                <strong style="font-size:12.5px; color:var(--purple);">⚙ 关联长期任务包：<code>${esc(t.job_key)}</code>${linkedJob?.title ? ` · ${esc(linkedJob.title)}` : ""}</strong>
+                ${linkedJob?.scheduler ? `<span class="badge badge-job">${esc(linkedJob.scheduler)}</span>` : `<span class="badge">尚未在 job 表登记</span>`}
+              </div>
+              ${linkedJob?.health_check ? `<div style="font-size:12px; color:var(--fg); margin-top:5px;"><strong>健康检查：</strong>${esc(linkedJob.health_check)}</div>` : ""}
+              ${linkedJob?.logs ? `<div style="font-size:12px; color:var(--muted); margin-top:2px;"><strong>运行日志：</strong><code>${esc(linkedJob.logs)}</code></div>` : ""}
+            </div>
+          `;
+        } else {
+          jobBox.innerHTML = "";
+        }
 
         // Blackboard artifacts
         document.getElementById("dt-artifacts-box").innerHTML = `
@@ -1646,6 +1842,7 @@
         document.getElementById("ed-epic").value = t.epic || "";
         document.getElementById("ed-tags").value = (t.tags || []).join(", ");
         document.getElementById("ed-deps").value = (t.depends_on || []).join(", ");
+        document.getElementById("ed-job").value = t.job_key || "";
         document.getElementById("ed-desc").value = t.description || "";
         document.getElementById("ed-summary").value = t.summary || "";
 
@@ -1707,6 +1904,7 @@
 
     async function doAction(action, tid = state.selectedTaskId) {
       if (action === "archive" && !confirm(`归档 ${tid}？将释放认领锁，停止自动跟踪，保留工作树和 MR。可从「只看归档」恢复到待认领。`)) return;
+      if (action === "unpin" && !confirm(`确认解除 ${tid} 的防回收保护标记？解除后历史黑板目录将允许被 root-helper clean 回收。`)) return;
       if (!tid) return;
       const payload = { action, actor: "human" };
       if (action === "block") {
@@ -1722,8 +1920,14 @@
         payload.note = note;
         const proj = document.getElementById("ed-project").value;
         if (proj) payload.project_key = proj;
+      } else if (action === "monitor") {
+        const note = prompt("转入长期监测说明（可选）：", "") ?? null;
+        if (note === null) return;
+        payload.note = note;
+        payload.cleanup_worktree = true;
       } else if (action === "done") {
-        const note = prompt("完成备注（可选）：", "") ?? "";
+        const note = prompt("完成备注（可选）：", "") ?? null;
+        if (note === null) return;
         payload.note = note;
         payload.cleanup_worktree = true;
       } else if (action === "cancel") {
@@ -1767,7 +1971,7 @@
       document.getElementById("metrics-kpis").innerHTML = [
         ["统计周期", m.period_key, m.start_date ? `${m.start_date} 起` : "全部历史"],
         ["新建任务", t.created ?? 0, `周期事件 ${t.event_count ?? 0} 条`],
-        ["已完成任务", t.completed ?? 0, `合入 MR ${t.mr_merged ?? 0} 个`],
+        ["已完成任务", t.completed ?? 0, `合入 MR ${t.mr_merged ?? 0} 个 · 长期监测 ${t.monitoring ?? 0} 项`],
         ["返工次数", t.rework_events ?? 0, `取消 ${t.cancelled ?? 0} 项`],
         ["平均开发耗时", ct.avg_dev_hours != null ? `${ct.avg_dev_hours}h` : "-", "claim → review"],
         ["平均审阅耗时", ct.avg_review_hours != null ? `${ct.avg_review_hours}h` : "-", "review → done"],
@@ -1852,7 +2056,7 @@
             <td>${esc((p.aliases || []).join(", ") || "-")}</td>
             <td>${esc(p.forge)} / <code>${esc(p.target_branch)}</code></td>
             <td style="font-size:12px;">
-              Ready ${c.ready || 0} · Active ${c.active || 0} · Review ${c.review || 0} · Done ${c.done || 0}
+              Ready ${c.ready || 0} · Active ${c.active || 0} · Review ${c.review || 0} · Monitor ${c.monitoring || 0} · Done ${c.done || 0}
             </td>
             <td><button type="button" class="btn btn-sm" onclick='editProject(${JSON.stringify(p.key)})'>编辑</button></td>
           </tr>
@@ -1895,7 +2099,7 @@
     ["f-query", "f-epic"].forEach(id => {
       document.getElementById(id).addEventListener("input", () => loadTasks());
     });
-    ["f-project", "f-type", "f-priority", "f-cancelled", "f-archived"].forEach(id => {
+    ["f-project", "f-type", "f-priority", "f-pinned", "f-cancelled", "f-archived"].forEach(id => {
       document.getElementById(id).addEventListener("change", () => loadTasks());
     });
     document.getElementById("btn-refresh").addEventListener("click", () => Promise.all([loadProjects(), loadTasks()]));
@@ -1927,6 +2131,8 @@
             epic: document.getElementById("nt-epic").value || null,
             tags: split(document.getElementById("nt-tags").value),
             depends_on: split(document.getElementById("nt-deps").value),
+            job_key: document.getElementById("nt-job").value.trim() || null,
+            pinned: document.getElementById("nt-pinned").checked,
             description: document.getElementById("nt-desc").value,
           }),
         });
@@ -1980,6 +2186,7 @@
             epic: document.getElementById("ed-epic").value,
             tags: split(document.getElementById("ed-tags").value),
             depends_on: split(document.getElementById("ed-deps").value),
+            job_key: document.getElementById("ed-job").value.trim(),
             description: document.getElementById("ed-desc").value,
             summary: document.getElementById("ed-summary").value,
           }),

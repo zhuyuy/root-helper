@@ -359,10 +359,12 @@ class RootHelperTests(unittest.TestCase):
 
         migrated_svc = HubService(get_hub_paths(str(v2_hub)))
         info = migrated_svc.init_hub()
-        self.assertEqual(info["meta"]["schema_version"], "4")
+        self.assertEqual(info["meta"]["schema_version"], "5")
         fetched = migrated_svc.get_task("TASK-20000101-001")["task"]
         self.assertEqual(fetched["title"], "Pre-v3 task")
         self.assertIsNone(fetched["owner_role"])
+        self.assertFalse(fetched["pinned"])
+        self.assertIsNone(fetched["job_key"])
 
     def test_multi_agent_blackboard_join_handoff_and_tick_protection(self) -> None:
         t = self.svc.create_task(title="Multi-agent feature", project="demo", priority="P0")["task"]
@@ -626,6 +628,251 @@ class RootHelperTests(unittest.TestCase):
         self.assertIn(personal_rule, refreshed_agents)
         self.assertNotIn("旧版冗长规范", refreshed_agents)
         self.assertTrue(run_cli("doctor")["ok"])
+
+    def test_monitoring_lifecycle_pin_stickiness_job_link_and_tick_merge(self) -> None:
+        job_dir = self.tmp_root / "job-def"
+        job_dir.mkdir()
+        (job_dir / "watch.py").write_text("# daemon\n", encoding="utf-8")
+        (job_dir / "job.json").write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "key": "bridge-daemon",
+                    "title": "Local Bridge Daemon",
+                    "scheduler": "cron",
+                    "project_key": "demo",
+                    "files": ["watch.py"],
+                    "health_check": "http://127.0.0.1:9000/health",
+                }
+            ),
+            encoding="utf-8",
+        )
+        self.svc.jobs.register(job_dir / "job.json")
+
+        # Create a pinned task linked to a job, plus a downstream dependent task
+        created = self.svc.create_task(
+            title="Deploy local bridge daemon",
+            project="demo",
+            priority="P0",
+            pinned=True,
+            job_key="bridge-daemon",
+        )
+        tid = created["task"]["id"]
+        self.assertTrue(created["task"]["pinned"])
+        self.assertEqual(created["task"]["job_key"], "bridge-daemon")
+        self.assertEqual(created["linked_job"]["title"], "Local Bridge Daemon")
+        sentinel = self.svc.paths.task_artifact_dir(tid) / ".pin"
+        self.assertTrue(sentinel.is_file())
+
+        dep = self.svc.create_task(
+            title="Downstream integration",
+            project="demo",
+            depends_on=[tid],
+        )["task"]
+
+        # Claim, attach worktree, submit review, then auto-merge via tick
+        claimed = self.svc.claim_task(
+            task_id=tid,
+            agent="worker-1",
+            setup_worktree=True,
+            branch="feat/bridge-daemon",
+        )
+        wt_path = Path(claimed["task"]["worktree_path"])
+        self.assertTrue(wt_path.exists())
+        self.svc.submit_review(
+            tid,
+            mr_url="https://gitlab.example/demo/-/merge_requests/42",
+            branch="feat/bridge-daemon",
+            summary="Bridge daemon rolled out",
+            agent="worker-1",
+        )
+
+        with mock.patch(
+            "root_helper.service.check_mr_status",
+            return_value=(True, "merged", "2000-02-01T10:00:00+08:00", "deadbeef1234"),
+        ):
+            tick_res = self.svc.tick(check_mr=True)
+
+        # Pinned review task routes to 'monitoring' instead of 'done' on MR merge
+        self.assertEqual(tick_res["auto_merged"][0]["target_status"], "monitoring")
+        self.assertFalse(wt_path.exists())
+        mon_detail = self.svc.get_task(tid)
+        self.assertEqual(mon_detail["task"]["status"], "monitoring")
+        self.assertTrue(mon_detail["task"]["pinned"])
+        self.assertIsNone(mon_detail["task"]["owner"])
+        self.assertIsNotNone(mon_detail["task"]["completed_at"])
+
+        # Monitoring satisfies downstream dependencies, and claim --next picks dep (never monitoring)
+        picked = self.svc.claim_task(pick_next=True, agent="worker-2")
+        self.assertEqual(picked["task"]["id"], dep["id"])
+        self.assertFalse(self.svc.claim_task(pick_next=True, agent="worker-3")["claimed"])
+
+        # Unpinning is rejected while in monitoring
+        with self.assertRaises(HubError):
+            self.svc.update_task(tid, pinned=False)
+
+        # Direct claim from monitoring -> active -> monitor without reopen
+        reclaimed = self.svc.claim_task(task_id=tid, agent="worker-1", role="implement")
+        self.assertEqual(reclaimed["task"]["status"], "active")
+        back_to_mon = self.svc.monitor_task(tid, note="Expanded LAN subnet", actor="worker-1")
+        self.assertEqual(back_to_mon["task"]["status"], "monitoring")
+
+        # Metrics counts monitoring deliverables and exposes monitoring_tasks
+        metrics = self.svc.get_metrics(period="all")
+        self.assertEqual(metrics["totals"]["completed"], 1)
+        self.assertEqual(metrics["totals"]["monitoring"], 1)
+        self.assertEqual(metrics["monitoring_tasks"][0]["id"], tid)
+
+        # Closing monitoring -> done keeps pinned=True by default until explicit unpin
+        closed = self.svc.complete_task(tid, note="Retired service")
+        self.assertEqual(closed["task"]["status"], "done")
+        self.assertTrue(closed["task"]["pinned"])
+        self.assertTrue(sentinel.is_file())
+
+        # Export & import round-trips pinned + job_key + monitoring state
+        mon2 = self.svc.create_task(
+            title="Standing SLO monitor",
+            project="demo",
+            status="monitoring",
+            job_key="bridge-daemon",
+        )["task"]
+        exported = self.svc.export_jsonl()
+        hub_copy = HubService(get_hub_paths(str(self.tmp_root / "hub-mon-copy")))
+        hub_copy.import_jsonl(exported)
+        imported_mon = hub_copy.get_task(mon2["id"])["task"]
+        self.assertEqual(imported_mon["status"], "monitoring")
+        self.assertTrue(imported_mon["pinned"])
+        self.assertEqual(imported_mon["job_key"], "bridge-daemon")
+        self.assertTrue((hub_copy.paths.task_artifact_dir(mon2["id"]) / ".pin").is_file())
+
+    def test_controlled_clean_and_heavy_artifact_filtering(self) -> None:
+        from root_helper import update
+
+        old_ts = "2000-01-01T10:00:00+08:00"
+
+        def make_done_task(title: str, *, pinned: bool = False, aged: bool = True) -> str:
+            tid = self.svc.create_task(title=title, project="demo", pinned=pinned)["task"]["id"]
+            self.svc.write_task_artifact(tid, name="plan.md", content=f"# {title}\n")
+            self.svc.complete_task(tid, summary=f"Summary for {title}")
+            if aged:
+                with self.svc._conn() as conn:
+                    conn.execute(
+                        "UPDATE tasks SET created_at=?, updated_at=?, completed_at=? WHERE id=?",
+                        (old_ts, old_ts, old_ts, tid),
+                    )
+            return tid
+
+        t_mon = self.svc.create_task(title="Active monitoring task", project="demo")["task"]["id"]
+        self.svc.write_task_artifact(t_mon, name="notes.md", content="keep")
+        self.svc.monitor_task(t_mon, summary="Watching")
+        with self.svc._conn() as conn:
+            conn.execute(
+                "UPDATE tasks SET created_at=?, updated_at=?, completed_at=? WHERE id=?",
+                (old_ts, old_ts, old_ts, t_mon),
+            )
+
+        t_pinned_done = make_done_task("Pinned done task", pinned=True, aged=True)
+        t_job_dir = make_done_task("Done task with job.json", pinned=False, aged=True)
+        (self.svc.paths.task_artifact_dir(t_job_dir) / "job.json").write_text("{}", encoding="utf-8")
+        t_pid_dir = make_done_task("Done task with pid file", pinned=False, aged=True)
+        priv_dir = self.svc.paths.task_artifact_dir(t_pid_dir) / "private"
+        priv_dir.mkdir(parents=True, exist_ok=True)
+        (priv_dir / "daemon.pid").write_text("1234", encoding="utf-8")
+        t_recent_done = make_done_task("Recent done task", pinned=False, aged=False)
+        t_cleanable = make_done_task("Disposable aged done task", pinned=False, aged=True)
+
+        # Heavy nested dirs inside t_pinned_done should be ignored by artifact listing and self-update backup
+        pinned_art_dir = self.svc.paths.task_artifact_dir(t_pinned_done)
+        (pinned_art_dir / "node_modules" / "pkg").mkdir(parents=True)
+        (pinned_art_dir / "node_modules" / "pkg" / "index.js").write_text("module.exports={}", encoding="utf-8")
+        (pinned_art_dir / ".venv" / "lib").mkdir(parents=True)
+        (pinned_art_dir / ".venv" / "lib" / "site.py").write_text("# venv", encoding="utf-8")
+        (pinned_art_dir / "devkit" / ".git").mkdir(parents=True)
+        (pinned_art_dir / "devkit" / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+        (pinned_art_dir / "devkit" / "src.js").write_text("// nested repo file\n", encoding="utf-8")
+
+        listed_names = [a["name"] for a in self.svc.list_task_artifacts(t_pinned_done)]
+        self.assertEqual(listed_names, ["plan.md"])
+        self.assertEqual(self.svc.get_task(t_pinned_done)["task"]["artifact_count"], 1)
+
+        backup_dest = self.tmp_root / "backup-test"
+        update._backup(self.svc.paths, backup_dest)
+        self.assertTrue((backup_dest / "tasks" / t_pinned_done / "plan.md").is_file())
+        self.assertTrue((backup_dest / "tasks" / t_pinned_done / "devkit" / "src.js").is_file())
+        self.assertFalse((backup_dest / "tasks" / t_pinned_done / "node_modules").exists())
+        self.assertFalse((backup_dest / "tasks" / t_pinned_done / ".venv").exists())
+
+        # Dry-run clean previews only t_cleanable and does not delete files
+        dry = self.svc.clean_artifacts(older_than_days=30, apply=False)
+        self.assertTrue(dry["dry_run"])
+        self.assertEqual([c["task_id"] for c in dry["candidates"]], [t_cleanable])
+        self.assertTrue(self.svc.paths.task_artifact_dir(t_cleanable).is_dir())
+        reasons = {p["task_id"]: p["reason"] for p in dry["protected"]}
+        self.assertEqual(reasons[t_mon], "status:monitoring")
+        self.assertEqual(reasons[t_pinned_done], "pinned")
+        self.assertEqual(reasons[t_job_dir], "contains_job_json")
+        self.assertEqual(reasons[t_pid_dir], "contains_pid_file")
+        self.assertEqual(reasons[t_recent_done], "within_retention_window")
+
+        # Apply clean removes only t_cleanable directory while retaining DB record & summary
+        applied = self.svc.clean_artifacts(older_than_days=30, apply=True)
+        self.assertFalse(applied["dry_run"])
+        self.assertEqual(applied["cleaned_count"], 1)
+        self.assertFalse(self.svc.paths.task_artifact_dir(t_cleanable).exists())
+        self.assertEqual(
+            self.svc.get_task(t_cleanable)["task"]["summary"],
+            "Summary for Disposable aged done task",
+        )
+        for kept in (t_mon, t_pinned_done, t_job_dir, t_pid_dir, t_recent_done):
+            self.assertTrue(self.svc.paths.task_artifact_dir(kept).is_dir())
+
+        # Explicit unpin makes t_pinned_done eligible once backdated
+        self.svc.update_task(t_pinned_done, pinned=False)
+        self.assertFalse((pinned_art_dir / ".pin").exists())
+        with self.svc._conn() as conn:
+            conn.execute(
+                "UPDATE tasks SET updated_at=?, completed_at=? WHERE id=?",
+                (old_ts, old_ts, t_pinned_done),
+            )
+        applied2 = self.svc.clean_artifacts(older_than_days=30, apply=True)
+        self.assertEqual([c["task_id"] for c in applied2["candidates"]], [t_pinned_done])
+        self.assertFalse(pinned_art_dir.exists())
+
+        # Web Kanban HTTP endpoints for monitoring, pin/unpin, jobs, and clean
+        server = create_server(self.svc, host="127.0.0.1", port=0)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = f"http://127.0.0.1:{port}"
+        try:
+            with urllib.request.urlopen(f"{base}/") as resp:
+                html = resp.read().decode("utf-8")
+                self.assertIn('id="monitoring-zone"', html)
+                self.assertIn("长期监测 / 常驻运行 (Monitoring)", html)
+
+            req = urllib.request.Request(
+                f"{base}/api/tasks/{t_recent_done}/action",
+                data=json.dumps({"action": "monitor", "note": "Promoted via Web UI"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req) as resp:
+                mon_web = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(mon_web["task"]["status"], "monitoring")
+                self.assertTrue(mon_web["task"]["pinned"])
+
+            req = urllib.request.Request(
+                f"{base}/api/clean",
+                data=json.dumps({"older_than_days": 30, "apply": False}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req) as resp:
+                clean_web = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(clean_web["dry_run"])
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 if __name__ == "__main__":

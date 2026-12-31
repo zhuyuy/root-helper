@@ -120,6 +120,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp_add.add_argument("--body-file", help="Read description from a UTF-8 file.")
     sp_add.add_argument("--depends-on", default="", help="Comma-separated prerequisite task IDs.")
     sp_add.add_argument("--branch", help="Optional semantic branch name.")
+    sp_add.add_argument("--pin", action="store_true", help="Mark task as protected against blackboard cleanup.")
+    sp_add.add_argument("--job", dest="job_key", help="Optional linked long-running job key.")
     sp_add.add_argument("--source", default="cli")
     sp_add.add_argument("--actor", default="human")
     sp_add.add_argument("--status", choices=TASK_STATUSES, help="Optional initial status override.")
@@ -132,7 +134,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp_list.add_argument("--priority", choices=TASK_PRIORITIES)
     sp_list.add_argument("--epic")
     sp_list.add_argument("--tag")
-    sp_list.add_argument("--query", help="Search title/description/id/branch.")
+    sp_list.add_argument("--job", dest="job_key", help="Filter by linked long-running job key.")
+    sp_list.add_argument("--pinned", action="store_true", help="Only list pinned / protected tasks.")
+    sp_list.add_argument("--query", help="Search title/description/id/branch/job.")
     sp_list.add_argument("--ready-only", action="store_true", help="Only ready tasks with satisfied deps.")
     sp_list.add_argument("--include-cancelled", action="store_true")
     sp_list.add_argument("--limit", type=int)
@@ -153,6 +157,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp_upd.add_argument("--body")
     sp_upd.add_argument("--summary")
     sp_upd.add_argument("--depends-on", help="Comma-separated dependency IDs (replaces existing).")
+    sp_upd.add_argument("--job", dest="job_key", help="Linked long-running job key (pass '' to clear).")
+    upd_pin = sp_upd.add_mutually_exclusive_group()
+    upd_pin.add_argument("--pin", action="store_true", help="Enable long-term protection against cleanup.")
+    upd_pin.add_argument("--unpin", action="store_true", help="Explicitly remove protection flag (requires non-monitoring status).")
     sp_upd.add_argument("--actor", default="human")
 
     # claim
@@ -264,6 +272,19 @@ def build_parser() -> argparse.ArgumentParser:
     sp_rew.add_argument("--priority", choices=TASK_PRIORITIES)
     sp_rew.add_argument("--actor", default="human")
 
+    # monitor
+    sp_mon = sub.add_parser(
+        "monitor",
+        help="Move a task into long-term monitoring (releases write lock and enables pin protection).",
+    )
+    sp_mon.add_argument("task_id")
+    sp_mon.add_argument("--note", default="")
+    sp_mon.add_argument("--summary")
+    sp_mon.add_argument("--job", dest="job_key", help="Optional linked long-running job key.")
+    sp_mon.add_argument("--cleanup-worktree", action="store_true")
+    sp_mon.add_argument("--force-cleanup", action="store_true")
+    sp_mon.add_argument("--actor", default="human")
+
     # done
     sp_done = sub.add_parser("done", help="Mark a task done and optionally clean up worktree.")
     sp_done.add_argument("task_id")
@@ -271,6 +292,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp_done.add_argument("--summary")
     sp_done.add_argument("--cleanup-worktree", action="store_true")
     sp_done.add_argument("--force-cleanup", action="store_true")
+    sp_done.add_argument(
+        "--unpin",
+        action="store_true",
+        help="Explicitly remove pin protection when closing task (retained by default).",
+    )
     sp_done.add_argument("--actor", default="human")
 
     # cancel / reopen / note
@@ -300,6 +326,30 @@ def build_parser() -> argparse.ArgumentParser:
     sp_tick.add_argument("--no-check-mr", action="store_true", help="Skip remote MR merge checks.")
     sp_tick.add_argument("--idle-minutes", type=int)
     sp_tick.add_argument("--log", action="store_true", help="Write the scheduler result to .local/tick-last.json.")
+
+    # clean
+    sp_clean = sub.add_parser(
+        "clean",
+        help="Preview or clean aged blackboard directories for unpinned done/cancelled tasks.",
+    )
+    sp_clean.add_argument(
+        "--older-than",
+        dest="older_than_days",
+        type=int,
+        default=30,
+        help="Minimum days since completion/update before cleanup eligibility (default: %(default)s).",
+    )
+    sp_clean.add_argument(
+        "--apply",
+        action="store_true",
+        help="Delete eligible blackboard directories (defaults to dry-run preview).",
+    )
+    sp_clean.add_argument(
+        "--exclude-cancelled",
+        action="store_true",
+        help="Keep cancelled task blackboards.",
+    )
+    sp_clean.add_argument("--actor", default="human")
 
     # metrics
     sp_met = sub.add_parser("metrics", help="Return structured metrics JSON for period reporting.")
@@ -403,6 +453,8 @@ def _dispatch(args: argparse.Namespace, svc: HubService) -> Any:
             tags=_split_csv(args.tags),
             depends_on=_split_csv(args.depends_on),
             branch=args.branch,
+            pinned=args.pin,
+            job_key=args.job_key,
             source=args.source,
             actor=args.actor,
             status=args.status,
@@ -416,6 +468,8 @@ def _dispatch(args: argparse.Namespace, svc: HubService) -> Any:
             priority=args.priority,
             epic=args.epic,
             tag=args.tag,
+            job_key=args.job_key,
+            pinned_only=args.pinned,
             query=args.query,
             ready_only=args.ready_only,
             include_cancelled=args.include_cancelled,
@@ -426,6 +480,7 @@ def _dispatch(args: argparse.Namespace, svc: HubService) -> Any:
         return svc.get_task(args.task_id)
 
     if cmd == "update":
+        pinned_flag = True if args.pin else (False if args.unpin else None)
         return svc.update_task(
             args.task_id,
             title=args.title,
@@ -437,6 +492,8 @@ def _dispatch(args: argparse.Namespace, svc: HubService) -> Any:
             tags=_split_csv(args.tags) if args.tags is not None else None,
             summary=args.summary,
             depends_on=_split_csv(args.depends_on) if args.depends_on is not None else None,
+            pinned=pinned_flag,
+            job_key=args.job_key,
             actor=args.actor,
         )
 
@@ -550,6 +607,17 @@ def _dispatch(args: argparse.Namespace, svc: HubService) -> Any:
             args.task_id, feedback=args.feedback, priority=args.priority, actor=args.actor
         )
 
+    if cmd == "monitor":
+        return svc.monitor_task(
+            args.task_id,
+            note=args.note,
+            summary=args.summary,
+            job_key=args.job_key,
+            cleanup_worktree=args.cleanup_worktree,
+            force_cleanup=args.force_cleanup,
+            actor=args.actor,
+        )
+
     if cmd == "done":
         return svc.complete_task(
             args.task_id,
@@ -557,6 +625,7 @@ def _dispatch(args: argparse.Namespace, svc: HubService) -> Any:
             summary=args.summary,
             cleanup_worktree=args.cleanup_worktree,
             force_cleanup=args.force_cleanup,
+            unpin=args.unpin,
             actor=args.actor,
         )
 
@@ -589,6 +658,14 @@ def _dispatch(args: argparse.Namespace, svc: HubService) -> Any:
 
             return logged_tick(svc, check_mr=not args.no_check_mr, idle_minutes=args.idle_minutes)
         return svc.tick(check_mr=not args.no_check_mr, idle_minutes=args.idle_minutes)
+
+    if cmd == "clean":
+        return svc.clean_artifacts(
+            older_than_days=args.older_than_days,
+            apply=args.apply,
+            include_cancelled=not args.exclude_cancelled,
+            actor=args.actor,
+        )
 
     if cmd == "metrics":
         return svc.get_metrics(

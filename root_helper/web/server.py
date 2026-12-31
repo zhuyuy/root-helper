@@ -128,6 +128,18 @@ def create_server(service: HubService, host: str = "127.0.0.1", port: int = 0) -
                     )
                     return
 
+                if path == "/api/jobs":
+                    self._send_json(
+                        HTTPStatus.OK,
+                        service.jobs.list(project=qs.get("project") or None),
+                    )
+                    return
+
+                if path.startswith("/api/jobs/"):
+                    job_key = urllib.parse.unquote(path[len("/api/jobs/") :])
+                    self._send_json(HTTPStatus.OK, service.jobs.show(job_key))
+                    return
+
                 if path == "/api/tasks":
                     res = service.list_tasks(
                         status=qs.get("status") or None,
@@ -136,6 +148,8 @@ def create_server(service: HubService, host: str = "127.0.0.1", port: int = 0) -
                         priority=qs.get("priority") or None,
                         epic=qs.get("epic") or None,
                         tag=qs.get("tag") or None,
+                        job_key=qs.get("job") or None,
+                        pinned_only=qs.get("pinned") in ("1", "true"),
                         query=qs.get("query") or None,
                         ready_only=qs.get("ready_only") in ("1", "true"),
                         include_cancelled=qs.get("include_cancelled") in ("1", "true"),
@@ -247,6 +261,8 @@ def create_server(service: HubService, host: str = "127.0.0.1", port: int = 0) -
                         tags=body.get("tags") or [],
                         depends_on=body.get("depends_on") or [],
                         branch=body.get("branch") or None,
+                        pinned=bool(body.get("pinned", False)),
+                        job_key=body.get("job_key") or None,
                         source="web",
                         actor=str(body.get("actor") or "human"),
                         status=body.get("status") or None,
@@ -276,12 +292,28 @@ def create_server(service: HubService, host: str = "127.0.0.1", port: int = 0) -
                             priority=body.get("priority") or None,
                             actor=actor,
                         )
+                    elif action == "monitor":
+                        res = service.monitor_task(
+                            task_id,
+                            note=str(body.get("note") or ""),
+                            summary=body.get("summary") or None,
+                            job_key=body.get("job_key") if "job_key" in body else None,
+                            cleanup_worktree=bool(body.get("cleanup_worktree", True)),
+                            actor=actor,
+                        )
+                    elif action in ("pin", "unpin"):
+                        res = service.update_task(
+                            task_id,
+                            pinned=(action == "pin"),
+                            actor=actor,
+                        )
                     elif action == "done":
                         res = service.complete_task(
                             task_id,
                             note=str(body.get("note") or ""),
                             summary=body.get("summary") or None,
                             cleanup_worktree=bool(body.get("cleanup_worktree", True)),
+                            unpin=bool(body.get("unpin", False)),
                             actor=actor,
                         )
                     elif action in ("archive", "restore"):
@@ -354,6 +386,16 @@ def create_server(service: HubService, host: str = "127.0.0.1", port: int = 0) -
                     self._send_json(HTTPStatus.OK, service.tick(check_mr=check_mr))
                     return
 
+                if path == "/api/clean":
+                    res = service.clean_artifacts(
+                        older_than_days=int(body.get("older_than_days", 30)),
+                        apply=bool(body.get("apply", False)),
+                        include_cancelled=not bool(body.get("exclude_cancelled", False)),
+                        actor=str(body.get("actor") or "human"),
+                    )
+                    self._send_json(HTTPStatus.OK, res)
+                    return
+
                 if path == "/api/import":
                     jsonl = str(body.get("jsonl") or "")
                     if not jsonl.strip():
@@ -387,6 +429,8 @@ def create_server(service: HubService, host: str = "127.0.0.1", port: int = 0) -
                             tags=body.get("tags") if "tags" in body else None,
                             summary=body.get("summary") if "summary" in body else None,
                             depends_on=body.get("depends_on") if "depends_on" in body else None,
+                            pinned=bool(body["pinned"]) if "pinned" in body and body["pinned"] is not None else None,
+                            job_key=body.get("job_key") if "job_key" in body else None,
                             actor=str(body.get("actor") or "human"),
                         )
                         self._send_json(HTTPStatus.OK, res)

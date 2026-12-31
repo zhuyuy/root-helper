@@ -25,11 +25,35 @@ root-helper tick
 root-helper tick --log
 ```
 
-- `tick` 仅回收租约已过期**且**工作树与黑板目录均无近期修改活动的 `active` 任务；检测到远端 MR/PR 已合并（依赖已登录的 `glab` 或 `gh`）时自动记录 `mr_merged_at`、流转 `done` 并清理隔离工作树（保留黑板目录）。
+- `tick` 仅回收租约已过期**且**工作树与黑板目录均无近期修改活动的 `active` 任务；检测到远端 MR/PR 已合并（依赖已登录的 `glab` 或 `gh`）时自动记录 `mr_merged_at`、清理隔离工作树（保留黑板目录），并按任务是否带有 `--pin` 保护标记自动流转至 `monitoring`（长期监测）或 `done`。
 - 配置系统定时任务时推荐使用 `root-helper --home "<工作空间>" tick --log`（Windows 无窗口静默运行可用虚拟环境 `pythonw.exe -I -m root_helper --home "<工作空间>" tick --log`），最近一次结果写入 `.local/tick-last.json`。
 - 看板支持将未完结任务手动「归档」（释放锁并停止巡检，保留工作树与历史；命令行可用 `root-helper list --status archived` 查看）。
 
-## 3. 长期运维任务登记与迁移（`job`）
+## 3. 长期监测任务、防回收保护与黑板清理（`monitor` / `--pin` / `clean`）
+
+```powershell
+# 建单或修改时提前标记长期保护并可选关联 job（MR 合并后自动进入 monitoring）
+root-helper add --title "灰度策略长期观察" --project my-app --pin --job rotate-logs
+root-helper update <TASK-ID> --pin --job rotate-logs
+
+# 阶段实施完成后释放写锁转入「长期监测」独立分区（自动开启 pinned=1 与 .pin 磁盘哨兵）
+root-helper monitor <TASK-ID> --summary "本机桥接已就绪" --job rotate-logs [--cleanup-worktree]
+
+# 从 monitoring 直接接手维护（无需先 reopen；claim --next 不会误抢 monitoring）
+root-helper claim <TASK-ID> --agent "<YOUR_AGENT_ID>" --role implement
+
+# 监测彻底结束转入 done（默认仍保留 pinned=1 防回收；仅显式传 --unpin 才解除保护）
+root-helper done <TASK-ID> --note "服务已下线"
+root-helper update <TASK-ID> --unpin
+
+# 受控清理超期历史黑板目录（默认 dry-run 只读预览，保留数据库记录与 summary）
+root-helper clean --older-than 30
+root-helper clean --older-than 30 --apply
+```
+
+- `clean` 仅面向超期的 `done` / `cancelled` 任务，遇到 `monitoring` 等非终态、`pinned=1`、绑定了 `job_key`，或目录内含有 `.pin`、`job.json`、`*.pid` 的任务均强制豁免。
+
+## 4. 长期运维任务登记与迁移（`job`）
 
 `job` 用于登记本机 cron / Windows 计划任务等长期运维作业及可迁移脚本模板（不参与工单认领与研发效能统计，登记或导入不会自动注册或启动系统调度器）。
 
@@ -60,7 +84,7 @@ root-helper job export rotate-logs --output ./rotate-logs.zip
 root-helper --home ./new-hub job import ./rotate-logs.zip [--replace]
 ```
 
-## 4. 全库便携导出与导入（`export` / `import`）
+## 5. 全库便携导出与导入（`export` / `import`）
 
 ```powershell
 root-helper export --output backup.jsonl
@@ -70,7 +94,7 @@ root-helper import backup.jsonl [--skip-projects] [--replace]
 - JSONL 快照幂等包含项目、工单、事件时间线及 `job` 清单与附件校验值（能力来源与分组偏好仅留本机）；跨机恢复快照后可再通过 `job import <zip>` 补齐脚本附件。
 - 历史旧版 `projects.json` + `tasks/*.md` 一次性迁移使用 `root-helper migrate-legacy --help`。
 
-## 5. 工作空间健康检查、规范同步与自升级（`doctor` / `sync` / `self update`）
+## 6. 工作空间健康检查、规范同步与自升级（`doctor` / `sync` / `self update`）
 
 - `root-helper doctor`：只读检查目录、`.runtime` 解释器、数据库完整性与 Schema 版本、`AGENTS.md` / `CLAUDE.md` / `.local/guides/*.md` 是否同步；发现异常返回非零退出码。
 - `root-helper sync`：同步 `AGENTS.md` 标准区、`CLAUDE.md` 引用、`.local/guides/*.md` 专题手册，并在 Windows 下补齐 `Open Dashboard.cmd`（保留 `AGENTS.md` 标准区标记之外的个人补充内容）。

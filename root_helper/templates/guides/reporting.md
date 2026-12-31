@@ -13,7 +13,7 @@ root-helper metrics --period <daily|weekly|monthly|quarterly|yearly|all> [--date
   - `totals`：周期内新建、完成、取消、已合并 MR、返工事件数、触达任务数与当前全量状态快照（`current_snapshot`）。
   - `cycle_time`：平均开发时长（`avg_dev_hours`）、平均审阅时长（`avg_review_hours`）与平均端到端交付周期（`avg_lead_hours`）。
   - `breakdowns`：按项目（`completed_by_project`）、类型（`completed_by_type`）、优先级（`completed_by_priority`）、主题（`completed_by_epic`）与标签（`completed_by_tag`）的完成量分布。
-  - 已完成任务明细（含 `summary`、`mr_url`、`rework_count`、各阶段耗时）及当前进行中任务清单（`in_progress_tasks`）。
+  - 已完成任务明细（含当期转入 `monitoring` 的阶段交付任务、`summary`、`mr_url`、`rework_count`、各阶段耗时）、当前长期监测清单（`monitoring_tasks`）及当前进行中任务清单（`in_progress_tasks`）。
 
 ## 2. 提升报告质量的建单与收口字段
 

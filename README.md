@@ -99,8 +99,15 @@ root-helper peers
 root-helper consult <TASK-ID> --peer claude --role review --artifact plan.md --question "检查并发刷新边界"
 root-helper consult <TASK-ID> --peer claude --thread 1 --question "补充确认异常重试幂等性"
 
-# 自动检查已合并 MR 并清理 worktree
+# 自动检查已合并 MR 并清理 worktree（带 --pin 保护标记的审阅单合并后自动进入 monitoring）
 root-helper tick
+
+# 将常驻服务或长期观察任务转入独立长期监测区（自动开启防回收保护，后续可直接 claim 维护）
+root-helper monitor <TASK-ID> --job rotate-logs --summary "服务已上线进入持续监测"
+
+# 预览或回收超过 30 天的未保护历史黑板目录（自动豁免 monitoring、--pin、job.json 与 *.pid 目录）
+root-helper clean --older-than 30
+root-helper clean --older-than 30 --apply
 
 # 查询周期指标（供 Agent 写日/周/月/季/年报）
 root-helper metrics --period weekly --date YYYY-MM-DD
@@ -156,9 +163,11 @@ root-helper capability collect skill:notes --source "$HOME/.agents/skills/notes"
 root-helper capability forget skill:notes --source "$HOME/.codex/skills/notes"
 ```
 
-### 手动归档
+### 手动归档与长期监测
 
 在任务卡片或详情中点击「归档」可收起待认领、开发中、阻塞或待审阅的任务。归档释放认领锁，停止巡检跟踪，保留工作树、MR 和历史记录。正在运行的进程需单独停止。归档不计入完成或取消，也不满足下游任务的依赖。勾选「只看归档」可搜索并恢复到待认领。命令行可用 `root-helper list --status archived` 查询。
+
+对于阶段交付已完成但仍需持续观察或周期性维护的常驻任务，可使用 `root-helper monitor <任务号> [--job <job键>]`（或在看板点击「转入长期监测」）放入看板顶部的独立长期监测区：自动释放写锁、满足下游依赖、按首次交付时间计入周期产出，并开启 `pinned` 防回收保护（同步写入黑板 `.pin` 哨兵）。日常调优可直接 `claim <任务号>` 接手（`claim --next` 不会误抢），维护后再次 `monitor` 放回；彻底结单执行 `done` 后默认仍保留 `pinned` 保护，仅在显式执行 `update <任务号> --unpin`（或 `done --unpin`）后才允许被 `root-helper clean --apply` 回收黑板目录。黑板产物枚举与自升级备份会自动忽略 `node_modules`、`.venv`、`__pycache__` 及嵌套 Git 检出目录。
 
 ### 能力包
 
